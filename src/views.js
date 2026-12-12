@@ -37,7 +37,7 @@ export function layout({ title, user, body, flash, banner, path, progress, board
 ${banner ? `<a class="ticker" href="/picks"><b>NEXT LOCK</b><span><time data-rel="${banner.next}"></time> · ${banner.count} unpicked${path?.startsWith("/picks") ? "" : " · Pick now →"}</span></a>` : ""}
 ${flash ? `<div class="flash" role="status">${esc(flash)}</div>` : ""}
 <main>${body}</main>
-<footer>Picks lock at kickoff. Roasts by Claude. No money, just bragging rights.</footer>
+<footer>Picks lock at kickoff. No money, just bragging rights.</footer>
 ${user ? `<nav class="tabs">${tab("/picks", "picks", "Picks", path?.startsWith("/picks"))}${tab(boardHref || "/", "board", "Board", path?.startsWith("/g/"))}${tab("/", "groups", "Groups", path === "/")}${tab("/me", "me", "Me", path === "/me")}</nav>` : ""}
 <script src="/app.js?v=3" defer></script>
 </body></html>`;

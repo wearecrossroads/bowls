@@ -83,6 +83,14 @@ CREATE TABLE IF NOT EXISTS roasts (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS roasts_group ON roasts(group_id, created_at);
+CREATE TABLE IF NOT EXISTS pick_roasts (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  picks_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pick_roasts_user ON pick_roasts(user_id, created_at);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 `);
 

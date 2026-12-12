@@ -103,3 +103,10 @@ if (list) {
     catch (err) { toast(err.message, true); }
   });
 }
+
+document.querySelectorAll("[data-roastme]").forEach((b) => b.addEventListener("click", async () => {
+  const out = document.getElementById("myroast");
+  b.disabled = true; out.textContent = "Roasting…";
+  try { const d = await post("/api/roast-me", {}); out.textContent = d.roast; out.closest(".roastcard")?.classList.remove("quiet"); }
+  catch (err) { out.textContent = err.message; }
+}));

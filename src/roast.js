@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { db } from "./db.js";
-import { leaderboard, poolGames } from "./picks.js";
+import { leaderboard, poolGames, userPicks, isLocked, parseSpread } from "./picks.js";
 
 const MODEL = process.env.ROAST_MODEL || "claude-opus-5-5";
 const client = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
@@ -55,13 +55,13 @@ function describe(groupId, newlyFinal) {
   return lines.join("\n");
 }
 
-export async function callClaude(prompt) {
+export async function callClaude(prompt, schema = RoastSchema) {
   if (!client) throw new Error("ANTHROPIC_API_KEY is not set");
   const res = await client.beta.messages.parse({
     model: MODEL,
     max_tokens: 4000,
     system: SYSTEM,
-    output_config: { effort: "low", format: zodOutputFormat(RoastSchema) },
+    output_config: { effort: "low", format: zodOutputFormat(schema) },
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     messages: [{ role: "user", content: prompt }],
@@ -74,14 +74,14 @@ export async function callClaude(prompt) {
 }
 
 export async function roastGroup(group, newlyFinal) {
-  if (!client || group.roast_level === "off" || !newlyFinal.length) return null;
+  if (!client || !newlyFinal.length) return null;
   const triggerKey = [...newlyFinal].sort().join(",");
   if (db.prepare("SELECT 1 FROM roasts WHERE group_id=? AND trigger_key=?").get(group.id, triggerKey)) return null;
   const members = db.prepare("SELECT user_id FROM memberships WHERE group_id=?").all(group.id).map((r) => r.user_id);
   if (members.length < 1) return null;
 
   const prompt = `League: ${group.name}
-Tone: ${LEVELS[group.roast_level] || LEVELS.medium}
+Tone: ${LEVELS.medium}
 ${group.roast_context ? `<group_context>${group.roast_context}</group_context>\n` : ""}
 ${describe(group.id, newlyFinal)}
 
@@ -104,3 +104,54 @@ export const latestRoasts = (groupId) => {
     ON x.user_id=r.user_id AND x.m=r.created_at WHERE r.group_id=?`).all(groupId, groupId);
   return { recaps: recap, byUser: Object.fromEntries(per.map((r) => [r.user_id, r.text])) };
 };
+
+// ---------- Roast of someone's picks, right after they make them ----------
+const PickRoastSchema = z.object({ roast: z.string().describe("2 or 3 sentences roasting this person's slate of picks") });
+const pending = new Map();
+
+export function pickSlate(userId) {
+  const games = poolGames().filter((g) => g.home_id && g.away_id && !isLocked(g));
+  const picks = userPicks(userId);
+  const picked = games.filter((g) => picks[g.id]);
+  return { games, picks, picked, complete: games.length > 0 && picked.length === games.length };
+}
+
+export const latestPickRoast = (userId) => db.prepare("SELECT * FROM pick_roasts WHERE user_id=? ORDER BY created_at DESC LIMIT 1").get(userId);
+
+export async function roastPicks(userId, { force = false } = {}) {
+  if (!client) return null;
+  const user = db.prepare("SELECT * FROM users WHERE id=?").get(userId);
+  const { picked, picks, complete } = pickSlate(userId);
+  if (!user || (!complete && !force) || picked.length < 3) return null;
+  const hash = picked.map((g) => `${g.id}:${picks[g.id].team_id}:${picks[g.id].confidence}`).sort().join("|");
+  const last = latestPickRoast(userId);
+  if (!force && last && (last.picks_hash === hash || Date.now() - last.created_at < 20 * 60e3)) return null;
+  const lines = picked.sort((a, b) => picks[b.id].confidence - picks[a.id].confidence).map((g) => {
+    const p = picks[g.id];
+    const team = p.team_id === g.home_id ? g.home_name : g.away_name;
+    const opp = p.team_id === g.home_id ? g.away_name : g.home_name;
+    const s = parseSpread(g);
+    const vegas = !s ? "no line" : s.favId === p.team_id ? `Vegas favorite by ${s.pts}` : `UNDERDOG, Vegas has ${opp} by ${s.pts}`;
+    return `- ${p.confidence} pts: ${team} over ${opp} (${g.name}; ${vegas})`;
+  });
+  const upsets = picked.filter((g) => { const s = parseSpread(g); return s && s.favId !== picks[g.id].team_id; }).length;
+  const prompt = `Tone: ${LEVELS.medium}
+${user.name} just locked in their bowl picks. Roast their slate before a single game is played.
+Look for: their highest-confidence picks, underdog picks (${upsets} of ${picked.length}), weird confidence choices like a big number on a toss-up, and any obvious favorite-of-a-team bias.
+Their picks, most confident first:
+${lines.join("\n")}`;
+  const res = await callClaude(prompt, PickRoastSchema);
+  if (!res) return null;
+  db.prepare("INSERT INTO pick_roasts(user_id,text,picks_hash,created_at) VALUES (?,?,?,?)").run(userId, res.parsed_output.roast, hash, Date.now());
+  return res.parsed_output.roast;
+}
+
+// Called after every pick change. Waits until they stop tapping for a bit.
+export function schedulePickRoast(userId) {
+  if (!client) return;
+  clearTimeout(pending.get(userId));
+  pending.set(userId, setTimeout(() => {
+    pending.delete(userId);
+    roastPicks(userId).catch((e) => console.error("pick roast failed", e.message));
+  }, 90e3));
+}

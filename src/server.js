@@ -6,7 +6,7 @@ import * as auth from "./auth.js";
 import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId } from "./picks.js";
 import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
-import { roastGroup, latestRoasts, roastsEnabled } from "./roast.js";
+import { roastGroup, latestRoasts, roastsEnabled, schedulePickRoast, latestPickRoast, roastPicks, pickSlate } from "./roast.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -176,6 +176,13 @@ app.get("/picks", needUser, (req, res) => {
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
       <button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy link</button></div>
       <p class="muted">How it works: pick a winner in every game, then rank them. Your surest pick gets ${n} points, your coin flip gets 1. In a hurry? Tap <b>Auto-pick favorites</b> below, then change the ones your gut disagrees with.</p></section>` : ""}
+    ${(() => {
+      const pr = latestPickRoast(req.user.id);
+      const slate = pickSlate(req.user.id);
+      if (!roastsEnabled()) return "";
+      if (pr) return `<section class="roastcard mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b><button type="button" class="tiny-link" data-roastme>Roast me again</button></div><p id="myroast">${esc(pr.text)}</p></section>`;
+      return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><p id="myroast">${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and your picks get roasted.`} ${slate.picked.length >= 3 ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></section>`;
+    })()}
     <section class="tb"><label for="tiebreaker">Tiebreaker: total points in the ${title ? esc(title.name) : "title game"}</label>
         <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>
     <section class="quick">
@@ -213,11 +220,18 @@ app.get("/picks/rank", needUser, (req, res) => {
 
 const apiGuard = (req, res, next) => (req.get("x-bp") === "1" && req.user ? next() : res.status(403).json({ error: "Sign in again" }));
 const apiWrap = (fn) => (req, res) => {
-  try { fn(req); res.json({ ok: true, picks: userPicks(req.user.id) }); }
+  try { fn(req); schedulePickRoast(req.user.id); res.json({ ok: true, picks: userPicks(req.user.id) }); }
   catch (e) { if (e instanceof PickError) res.status(400).json({ error: e.message }); else { console.error(e); res.status(500).json({ error: "Server error" }); } }
 };
 app.post("/api/pick", apiGuard, apiWrap((req) => setWinner(req.user.id, String(req.body.gameId), String(req.body.teamId))));
 app.post("/api/confidence", apiGuard, apiWrap((req) => setConfidence(req.user.id, String(req.body.gameId), req.body.value)));
+app.post("/api/roast-me", apiGuard, async (req, res) => {
+  try {
+    const text = await roastPicks(req.user.id, { force: true });
+    if (!text) return res.status(400).json({ error: "Make at least 3 picks first" });
+    res.json({ ok: true, roast: text });
+  } catch (e) { console.error(e); res.status(500).json({ error: "The roaster is busy. Try again in a minute." }); }
+});
 app.post("/api/autorank", apiGuard, apiWrap((req) => autoRank(req.user.id, !!req.body.fill)));
 app.post("/api/order", apiGuard, apiWrap((req) => reorder(req.user.id, req.body.gameIds)));
 app.post("/api/tiebreaker", apiGuard, apiWrap((req) => setTiebreaker(req.user.id, req.body.value)));
@@ -245,6 +259,9 @@ app.get("/g/:slug", needUser, (req, res) => {
   const move = movement(g.id, board);
   const roasts = latestRoasts(g.id);
   const games = poolGames();
+  if (games.some((x) => isLocked(x))) {
+    for (const r of board) if (!roasts.byUser[r.id]) { const pr = latestPickRoast(r.id); if (pr) roasts.byUser[r.id] = pr.text; }
+  }
   const finals = games.filter((x) => x.status === "post").length;
   const lastFinal = games.filter((x) => x.status === "post").sort((a, b) => b.kickoff - a.kickoff)[0];
   const arrow = (r) => { const m = move(r.id); return m > 0 ? `<span class="up">▲ ${m}</span>` : m < 0 ? `<span class="down">▼ ${-m}</span>` : ""; };
@@ -274,7 +291,7 @@ app.get("/g/:slug", needUser, (req, res) => {
       <div class="actions"><a class="btn" href="/picks">Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
     ${roasts.recaps[0] ? `<section class="roastcard"><div class="rhead">${ICON.flame}<b>THE ROAST</b>${lastFinal ? `<span>AFTER ${esc(lastFinal.name.toUpperCase())}</span>` : ""}</div><p>${esc(roasts.recaps[0].text)}</p></section>`
-      : `<section class="roastcard quiet"><div class="rhead">${ICON.flame}<b>THE ROAST</b></div><p>${g.roast_level === "off" ? "Roasts are off for this group." : "Warming up. The first roast drops when the first game goes final."}</p></section>`}
+      : `<section class="roastcard quiet"><div class="rhead">${ICON.flame}<b>THE ROAST</b></div><p>Warming up. The first roast drops when the first game goes final.</p></section>`}
     ${podium}
     <section class="lb"><div class="lbh"><span>#</span><span>PLAYER</span><span>PTS</span><span>MAX</span></div>${rows}</section>
     <p class="muted small">MAX is the most points someone can still reach. Faded rows can't catch the leader anymore.</p>
@@ -288,14 +305,12 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
   const g = loadGroup(req, res); if (!g) return;
   if (!isCommish(req, g)) return res.redirect(`/g/${g.slug}`);
   const members = db.prepare("SELECT u.*, m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? ORDER BY u.name").all(g.id);
-  const lvl = (v, label) => `<option value="${v}" ${g.roast_level === v ? "selected" : ""}>${label}</option>`;
   page(res, { title: `${g.name} settings`, user: req.user, body: `<section class="panel"><h1>${esc(g.name)} settings</h1>
     <p>Invite link: <button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy</button>
     <form method="post" action="/g/${esc(g.slug)}/new-invite" class="inline"><button class="btn ghost">Make a new link (old one stops working)</button></form></p>
     <form method="post" class="stack">
       <label>Group name<input name="name" value="${esc(g.name)}" maxlength="40"></label>
       <label>Prize (optional)<input name="prize" value="${esc(g.prize)}" maxlength="80" placeholder="Winner picks the restaurant"></label>
-      <label>Roast level<select name="roast_level">${lvl("off", "Off")}${lvl("mild", "Mild (work safe)")}${lvl("medium", "Medium")}${lvl("spicy", "Spicy")}</select></label>
       <label>Inside jokes for the roaster (optional)<textarea name="roast_context" maxlength="1000" rows="4" placeholder="Uncle Ray picks Georgia no matter what. Sarah has never watched a game.">${esc(g.roast_context)}</textarea></label>
       <button class="btn">Save</button></form>
     ${roastsEnabled() ? "" : `<p class="muted">Roasts are off on this server until an Anthropic API key is set.</p>`}
@@ -306,9 +321,8 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
 app.post("/g/:slug/settings", needUser, (req, res) => {
   const g = loadGroup(req, res); if (!g) return;
   if (!isCommish(req, g)) return res.redirect(`/g/${g.slug}`);
-  const level = ["off", "mild", "medium", "spicy"].includes(req.body.roast_level) ? req.body.roast_level : g.roast_level;
-  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_level=?, roast_context=? WHERE id=?").run(
-    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), level, String(req.body.roast_context || "").slice(0, 1000), g.id);
+  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_context=? WHERE id=?").run(
+    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), String(req.body.roast_context || "").slice(0, 1000), g.id);
   res.redirect(`/g/${g.slug}/settings?msg=saved`);
 });
 
