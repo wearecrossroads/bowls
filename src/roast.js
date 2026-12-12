@@ -55,6 +55,24 @@ function describe(groupId, newlyFinal) {
   return lines.join("\n");
 }
 
+export async function callClaude(prompt) {
+  if (!client) throw new Error("ANTHROPIC_API_KEY is not set");
+  const res = await client.beta.messages.parse({
+    model: MODEL,
+    max_tokens: 4000,
+    system: SYSTEM,
+    output_config: { effort: "low", format: zodOutputFormat(RoastSchema) },
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    messages: [{ role: "user", content: prompt }],
+  });
+  if (res.stop_reason === "refusal" || !res.parsed_output) {
+    console.warn("roast: no output", res.stop_reason);
+    return null;
+  }
+  return res;
+}
+
 export async function roastGroup(group, newlyFinal) {
   if (!client || group.roast_level === "off" || !newlyFinal.length) return null;
   const triggerKey = [...newlyFinal].sort().join(",");
@@ -69,19 +87,8 @@ ${describe(group.id, newlyFinal)}
 
 Write a recap for the group and one roast for each user_id listed in the standings.`;
 
-  const res = await client.beta.messages.parse({
-    model: MODEL,
-    max_tokens: 4000,
-    system: SYSTEM,
-    output_config: { effort: "low", format: zodOutputFormat(RoastSchema) },
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    messages: [{ role: "user", content: prompt }],
-  });
-  if (res.stop_reason === "refusal" || !res.parsed_output) {
-    console.warn("roast: no output", res.stop_reason);
-    return null;
-  }
+  const res = await callClaude(prompt);
+  if (!res) return null;
   const now = Date.now();
   const ins = db.prepare("INSERT INTO roasts(group_id,user_id,text,trigger_key,created_at) VALUES (?,?,?,?,?)");
   db.transaction(() => {
