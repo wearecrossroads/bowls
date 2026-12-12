@@ -1,5 +1,7 @@
 // Local kickoff times
-const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fmtD = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "numeric", day: "numeric" });
+const fmtT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const fmt = { format: (d) => `${fmtD.format(d).replace(",", "")} · ${fmtT.format(d)}` };
 function rel(ms) {
   const d = ms - Date.now();
   if (d <= 0) return "now";
@@ -30,15 +32,28 @@ function applyPicks(picks) {
     const p = picks[id];
 
     const sel = card.querySelector("select[data-conf]");
-    if (sel) { sel.disabled = !p; if (p) sel.value = String(p.confidence); }
+    if (sel) {
+      sel.disabled = !p;
+      if (p && sel.value !== String(p.confidence)) {
+        sel.value = String(p.confidence);
+        const chip = sel.closest(".chip");
+        chip.classList.remove("bump"); void chip.offsetWidth; chip.classList.add("bump");
+      }
+    }
   });
   const c = document.querySelector(".pdone");
-  if (c) c.textContent = Object.keys(picks).length;
+  if (c) {
+    c.textContent = Object.keys(picks).length;
+    const prog = c.closest(".prog"), bar = prog?.querySelector("i");
+    if (bar) bar.style.setProperty("--p", `${Math.round((Object.keys(picks).length / Number(prog.dataset.total || 1)) * 100)}%`);
+  }
   document.querySelectorAll(".game").forEach((card) => {
     const p = picks[card.id.slice(1)];
     card.classList.toggle("picked", !!p);
     card.querySelectorAll(".slab").forEach((b) => {
       const on = !!p && b.dataset.team === p.team_id;
+      if (on && !b.classList.contains("chosen")) { b.classList.remove("just"); void b.offsetWidth; b.classList.add("just"); }
+      if (!on) b.classList.remove("just");
       b.classList.toggle("chosen", on); b.classList.toggle("dim", !!p && !on); b.setAttribute("aria-pressed", on);
     });
     const conf = card.querySelector(".conf");

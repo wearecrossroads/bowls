@@ -13,33 +13,32 @@ const ICON = {
 };
 export { ICON };
 
-function ring(done, total) {
-  const c = 2 * Math.PI * 19, f = total ? (done / total) * c : 0;
-  return `<svg class="ring" viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="19" class="track"/><circle cx="23" cy="23" r="19" class="fill" stroke-dasharray="${f.toFixed(1)} 200" transform="rotate(-90 23 23)"/></svg>`;
-}
+const BALL = '<svg class="ball" viewBox="0 0 22 14" aria-hidden="true"><ellipse cx="11" cy="7" rx="10" ry="6"/><path d="M7 7h8M9 5.5v3M11 5.5v3M13 5.5v3"/></svg>';
 
-export function layout({ title, user, body, flash, banner, path, progress, boardHref }) {
+export function layout({ title, user, body, flash, banner, path, progress, boardHref, wide }) {
   const tab = (href, icon, label, on) => `<a href="${href}" class="${on ? "on" : ""}">${ICON[icon]}<span>${label}</span></a>`;
+  const pct = progress?.total ? Math.round((progress.done / progress.total) * 100) : 0;
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${esc(title)} · Bowl Madness</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css?v=3">
-<meta name="theme-color" content="#0A0F1F">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Barlow:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&family=Source+Serif+4:ital,opsz,wght@1,8..60,500;1,8..60,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css?v=4">
+<meta name="theme-color" content="#F1EADB">
 </head><body class="${user ? "authed" : ""}">
-<header class="top">
-  <a class="brand" href="/"><span>BOWL</span><span class="hot">MADNESS</span></a>
+<header class="top"><div class="mast">
+  <a class="brand" href="/"><span class="b1">Bowl</span>${BALL}<span class="b2">Madness</span></a>
+  <span class="edition">2026–27 Bowl Season</span>
   ${user ? `<nav class="desk">
-    <a href="/picks" class="${path?.startsWith("/picks") ? "on" : ""}">My Picks</a><a href="/" class="${path === "/" || path?.startsWith("/g/") ? "on" : ""}">Groups</a>${user.is_admin ? `<a href="/admin">Admin</a>` : ""}<a href="/me">${esc(user.name)}</a></nav>
-    ${progress ? `<a class="prog" href="/picks" aria-label="${progress.done} of ${progress.total} picked"><span class="pnum"><span><b class="pdone">${progress.done}</b><small>/${progress.total}</small></span><em>PICKED</em></span>${ring(progress.done, progress.total)}</a>` : ""}` : ""}
-</header>
-${banner ? `<a class="ticker" href="/picks"><b>NEXT LOCK</b><span><time data-rel="${banner.next}"></time> · ${banner.count} unpicked${path?.startsWith("/picks") ? "" : " · Pick now →"}</span></a>` : ""}
+    <a href="/picks" class="${path?.startsWith("/picks") ? "on" : ""}">My Picks</a><a href="/" class="${path === "/" || path?.startsWith("/g/") ? "on" : ""}">Groups</a>${user.is_admin ? `<a href="/admin" class="${path?.startsWith("/admin") ? "on" : ""}">Admin</a>` : ""}<a href="/me" class="${path === "/me" ? "on" : ""}">${esc(user.name)}</a></nav>
+    ${progress ? `<a class="prog" href="/picks" aria-label="${progress.done} of ${progress.total} picked" data-total="${progress.total}"><b class="pdone">${progress.done}</b><small>/${progress.total} picked</small><i style="--p:${pct}%"></i></a>` : ""}` : ""}
+</div></header>
+${banner ? `<a class="ticker" href="/picks"><b>NEXT LOCK</b><span><time data-rel="${banner.next}"></time> · ${banner.count} unpicked</span>${path?.startsWith("/picks") ? "" : `<span class="go">Pick now</span>`}</a>` : ""}
 ${flash ? `<div class="flash" role="status">${esc(flash)}</div>` : ""}
-<main>${body}</main>
-<footer>Picks lock at kickoff. No money, just bragging rights.</footer>
+<main class="${wide ? "wide" : ""}">${body}</main>
+<footer>Picks lock at kickoff · No money, just bragging rights</footer>
 ${user ? `<nav class="tabs">${tab("/picks", "picks", "Picks", path?.startsWith("/picks"))}${tab(boardHref || "/", "board", "Board", path?.startsWith("/g/"))}${tab("/", "groups", "Groups", path === "/")}${tab("/me", "me", "Me", path === "/me")}</nav>` : ""}
-<script src="/app.js?v=3" defer></script>
+<script src="/app.js?v=4" defer></script>
 </body></html>`;
 }
 
@@ -48,32 +47,33 @@ function ink(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
   if (!m) return "#fff";
   const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
-  return 0.299 * r + 0.587 * g + 0.114 * b > 165 ? "#0A0F1F" : "#fff";
+  return 0.299 * r + 0.587 * g + 0.114 * b > 165 ? "#17150F" : "#fff";
 }
 
 function teamSlab(g, side, pick, locked, fav) {
   const id = g[`${side}_id`];
-  const color = g[`${side}_color`] || "#33405f";
+  const color = g[`${side}_color`] || "#5E574A";
   const chosen = !!pick && pick.team_id === id;
   const won = g.status === "post" && g.winner_id === id;
   const score = g[`${side}_score`];
-  const tag = chosen ? (fav && fav !== id ? `<span class="tag upset">UPSET PICK</span>` : `<span class="tag">YOUR PICK</span>`) : won ? `<span class="tag win">WINNER</span>` : "";
+  const dog = !!(fav && id && fav !== id);
   const rank = g[`${side}_rank`];
-  return `<button type="button" class="slab ${side} ${chosen ? "chosen" : ""} ${pick && !chosen ? "dim" : ""} ${won ? "won" : ""}"
-    style="--tc:${esc(color)};--ink:${ink(color)}" data-game="${esc(g.id)}" data-team="${esc(id || "")}" ${locked || !id ? "disabled" : ""}
+  return `<button type="button" class="slab ${side} ${chosen ? "chosen" : ""} ${pick && !chosen ? "dim" : ""} ${won ? "won" : ""} ${dog ? "underdog" : ""}"
+    style="--tc:${esc(color)};--on:${ink(color)}" data-game="${esc(g.id)}" data-team="${esc(id || "")}" ${locked || !id ? "disabled" : ""}
     aria-pressed="${chosen}" aria-label="Pick ${esc(g[`${side}_name`] || "TBD")}">
     ${g[`${side}_logo`] ? `<img class="logo" src="${esc(g[`${side}_logo`])}" alt="" loading="lazy">` : ""}
-    <span class="txt">${tag}
-      <span class="abbr">${rank ? `<sup>${rank}</sup>` : ""}${esc(g[`${side}_abbr`] || "TBD")}</span>
-      <span class="nm">${esc(g[`${side}_name`] || "To be decided")}${g[`${side}_record`] ? ` · ${esc(g[`${side}_record`])}` : ""}</span></span>
+    <span class="txt"><span class="abbr">${rank ? `<sup>#${rank}</sup>` : ""}${esc(g[`${side}_abbr`] || "TBD")}</span>
+      <span class="nm">${esc(g[`${side}_name`] || "To be decided")}${g[`${side}_record`] ? ` <em>${esc(g[`${side}_record`])}</em>` : ""}</span></span>
+    <span class="stamp" aria-hidden="true">${dog ? "Upset!" : "My pick"}</span>
     ${score != null && g.status !== "pre" ? `<span class="score">${score}</span>` : ""}
   </button>`;
 }
 
+const minus = (s) => String(s).replace(/-(?=\d)/, "\u2212");
 export function gameCard(g, pick, n, locked, fav, simple = false) {
   const result = g.status === "post" && pick ? (pick.team_id === g.winner_id ? "right" : "wrong") : "";
   const opts = Array.from({ length: n }, (_, i) => n - i).map((v) => `<option value="${v}" ${pick?.confidence === v ? "selected" : ""}>${v}</option>`).join("");
-  const when = g.status === "pre" ? `<time data-ts="${g.kickoff}"></time>` : esc(g.status_detail);
+  const when = g.status === "pre" ? `<time data-ts="${g.kickoff}"></time>` : g.status === "in" ? `<span class="live">${esc(g.status_detail || "Live")}</span>` : esc(g.status_detail);
   const tbd = !g.home_id || !g.away_id;
   let foot;
   if (locked) {
@@ -82,21 +82,21 @@ export function gameCard(g, pick, n, locked, fav, simple = false) {
   } else if (tbd) {
     foot = `<span class="line gold">Opponent decided by an earlier playoff game</span>`;
   } else if (simple) {
-    foot = `<span class="line">${g.spread ? `Line: ${esc(g.spread)}` : ""}</span><span class="line ${pick ? "gold" : ""}">${pick ? "Picked ✓" : "Tap a team"}</span>`;
+    foot = `<span class="line">${g.spread ? `Line ${esc(minus(g.spread))}` : ""}</span><span class="line ${pick ? "gold" : ""}">${pick ? "Picked ✓" : "Tap a team"}</span>`;
   } else {
-    foot = `<span class="line ${pick && fav && pick.team_id !== fav ? "hot" : ""}">${g.spread ? (pick && fav && pick.team_id !== fav ? `Vegas says ${esc(g.spread.replace(/\s*-/, " by "))}` : `Line: ${esc(g.spread)}`) : "No line yet"}</span>
-      <span class="conf ${pick ? "" : "off"}"><button type="button" data-step="-1" data-g="${esc(g.id)}" aria-label="Less confident" ${pick ? "" : "disabled"}>−</button>
+    foot = `<span class="line ${pick && fav && pick.team_id !== fav ? "hot" : ""}">${g.spread ? (pick && fav && pick.team_id !== fav ? `Vegas says ${esc(g.spread.replace(/\s*-/, " by "))}` : `Line ${esc(minus(g.spread))}`) : "No line yet"}</span>
+      <span class="conf ${pick ? "" : "off"}"><span class="lbl">Conf.<br>pts</span><button type="button" data-step="-1" data-g="${esc(g.id)}" aria-label="Less confident" ${pick ? "" : "disabled"}>−</button>
       <label class="chip"><span class="sr">Confidence</span><select data-conf="${esc(g.id)}" ${pick ? "" : "disabled"}>${pick ? "" : `<option>–</option>`}${opts}</select></label>
       <button type="button" data-step="1" data-g="${esc(g.id)}" aria-label="More confident" ${pick ? "" : "disabled"}>+</button></span>`;
   }
   return `<article class="game ${g.is_cfp ? "cfp" : ""} ${locked ? "locked" : ""} ${result} ${pick ? "picked" : ""}" id="g${esc(g.id)}">
   <div class="ghead"><span class="bowl">${esc(g.name)}</span><span class="when">${when}${g.tv ? ` · ${esc(g.tv)}` : ""}</span></div>
-  <div class="matchup">${teamSlab(g, "away", pick, locked, fav)}<span class="vs"><i>VS</i></span>${teamSlab(g, "home", pick, locked, fav)}</div>
+  <div class="matchup">${teamSlab(g, "away", pick, locked, fav)}<span class="vs">vs</span>${teamSlab(g, "home", pick, locked, fav)}</div>
   <div class="gfoot">${foot}</div>
 </article>`;
 }
 
-const STYLE = { chalk: ["#4a9eff", "Chalk"], chaos: ["#FF5A1F", "Chaos"], balanced: ["#2FD47A", "Balanced"], homer: ["#B47CFF", "Homer"], cinderella: ["#FFC23D", "Cinderella"] };
+const STYLE = { chalk: ["#2F62C9", "Chalk"], chaos: ["#D23A1E", "Chaos"], balanced: ["#1D7A43", "Balanced"], homer: ["#6E3BB5", "Homer"], cinderella: ["#C98A00", "Cinderella"] };
 export function identityCard(name, pr, { compact = false } = {}) {
   let c = null;
   try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
@@ -104,7 +104,7 @@ export function identityCard(name, pr, { compact = false } = {}) {
   const [color, label] = STYLE[c.style] || STYLE.balanced;
   const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
   return `<article class="idcard ${compact ? "compact" : ""}" style="--sc:${color}">
-    <div class="idtop"><span class="idname">${esc(name)}</span><span class="idstyle">${label}</span></div>
+    <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
     <h3 class="idtitle">${esc(c.title)}</h3>
     <p class="idroast">${esc(c.roast)}</p>
     ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, "DISCIPLINE")}</div>
