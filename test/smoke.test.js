@@ -78,3 +78,15 @@ test("simple scoring: 1 point per correct pick", () => {
   if (fin) assert.equal(row.points, 1);
   assert.equal(row.maxPossible, (fin ? 1 : 0) + open.length);
 });
+
+test("slate stats: badge and meters agree", async () => {
+  const { slateStats } = await import("../src/roast.js");
+  const chalkInOrder = [10, 8, 6, 4, 2].map((m, i) => ({ conf: 5 - i, underdog: false, margin: m }));
+  let s = slateStats(chalkInOrder, false);
+  assert.equal(s.style, "chalk"); assert.equal(s.boldness, 1); assert.equal(s.discipline, 5);
+  const backwards = [2, 4, 6, 8, 10].map((m, i) => ({ conf: 5 - i, underdog: false, margin: m }));
+  assert.equal(slateStats(backwards, false).discipline, 1);
+  const chaos = [1, 2, 3, 4, 5].map((c) => ({ conf: c, underdog: c % 2 === 0 || c === 5, margin: c % 2 === 0 || c === 5 ? -3 : 3 }));
+  s = slateStats(chaos, true);
+  assert.equal(s.style, "chaos"); assert.equal(s.boldness, 5); assert.equal(s.discipline, 1);
+});
