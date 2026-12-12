@@ -28,16 +28,37 @@ function applyPicks(picks) {
   document.querySelectorAll(".game").forEach((card) => {
     const id = card.id.slice(1);
     const p = picks[id];
-    card.querySelectorAll(".team").forEach((b) => b.classList.toggle("chosen", !!p && b.dataset.team === p.team_id));
+
     const sel = card.querySelector("select[data-conf]");
     if (sel) { sel.disabled = !p; if (p) sel.value = String(p.confidence); }
   });
-  const c = document.getElementById("pickcount");
+  const c = document.querySelector(".pdone");
   if (c) c.textContent = Object.keys(picks).length;
+  document.querySelectorAll(".game").forEach((card) => {
+    const p = picks[card.id.slice(1)];
+    card.classList.toggle("picked", !!p);
+    card.querySelectorAll(".slab").forEach((b) => {
+      const on = !!p && b.dataset.team === p.team_id;
+      b.classList.toggle("chosen", on); b.classList.toggle("dim", !!p && !on); b.setAttribute("aria-pressed", on);
+    });
+    const conf = card.querySelector(".conf");
+    if (conf) { conf.classList.toggle("off", !p); conf.querySelectorAll("button").forEach((x) => (x.disabled = !p)); }
+    const sel = card.querySelector("select[data-conf]");
+    if (sel && p && sel.options[0]?.textContent === "–") sel.options[0].remove();
+  });
 }
 
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest(".team[data-team]");
+  const step = e.target.closest("[data-step]");
+  if (step && !step.disabled) {
+    const sel = document.querySelector(`select[data-conf="${step.dataset.g}"]`);
+    const v = Number(sel.value) + Number(step.dataset.step);
+    if (v >= 1 && v <= sel.options.length) {
+      try { const d = await post("/api/confidence", { gameId: step.dataset.g, value: v }); applyPicks(d.picks); } catch (err) { toast(err.message, true); }
+    }
+    return;
+  }
+  const b = e.target.closest(".slab[data-team]");
   if (b && !b.disabled) {
     try { const d = await post("/api/pick", { gameId: b.dataset.game, teamId: b.dataset.team }); applyPicks(d.picks); }
     catch (err) { toast(err.message, true); }

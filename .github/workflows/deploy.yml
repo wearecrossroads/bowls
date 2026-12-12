@@ -26,11 +26,11 @@ jobs:
       - name: Deploy to Hetzner
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          if [ -n "$KNOWN_HOSTS" ]; then printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -p 2222 167.235.201.97 > ~/.ssh/known_hosts; fi
+          # Server host key, pinned (public).
+          echo '[167.235.201.97]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDRqQ1Yy5E2lY3lNo7M3wwrZVGRF6q6rNT3ZpYmcbw09' > ~/.ssh/known_hosts
           # The server pins this key to one command: pull, install, restart bowl-pickem.
           ssh -i ~/.ssh/deploy_key -p 2222 -o StrictHostKeyChecking=yes deploy@167.235.201.97 deploy

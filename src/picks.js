@@ -89,7 +89,11 @@ export function leaderboard(groupId) {
     const unused = [];
     for (let v = n; v >= 1 && unused.length < openUnpicked; v--) if (!used.has(v)) unused.push(v);
     const maxPossible = points + pending + unused.reduce((a, b) => a + b, 0);
-    return { ...u, points, correct, wrong, maxPossible, pickedCount: picks.length, best, worst,
+    const recent = games.filter((g) => g.status === "post" && g.winner_id).slice(-5).map((g) => {
+      const p = picks.find((q) => q.game_id === g.id);
+      return p ? (p.team_id === g.winner_id ? "w" : "l") : "n";
+    });
+    return { ...u, points, correct, wrong, maxPossible, pickedCount: picks.length, best, worst, recent,
       tbDiff: titleTotal != null && u.tiebreaker != null ? Math.abs(titleTotal - u.tiebreaker) : null };
   });
   rows.sort((a, b) => b.points - a.points || (a.tbDiff ?? 999) - (b.tbDiff ?? 999) || b.maxPossible - a.maxPossible || a.name.localeCompare(b.name));

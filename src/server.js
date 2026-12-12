@@ -1,7 +1,7 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import { db, kv } from "./db.js";
-import { layout, esc, gameCard } from "./views.js";
+import { layout, esc, gameCard, ICON } from "./views.js";
 import * as auth from "./auth.js";
 import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId } from "./picks.js";
 import { startBackups } from "./backup.js";
@@ -28,7 +28,14 @@ function pickBanner(user) {
 const page = (res, opts, status = 200) => {
   const req = res.req;
   const flash = opts.flash || FLASH[req.query?.msg];
-  res.status(status).type("html").send(layout({ ...opts, flash, banner: opts.user ? pickBanner(opts.user) : null, path: req.path }));
+  let progress = null, boardHref = null;
+  if (opts.user) {
+    const games = poolGames();
+    progress = { done: Object.keys(userPicks(opts.user.id)).filter((id) => games.find((g) => g.id === id)).length, total: games.length };
+    const first = db.prepare("SELECT g.slug FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? ORDER BY m.joined_at LIMIT 1").get(opts.user.id);
+    if (first) boardHref = `/g/${first.slug}`;
+  }
+  res.status(status).type("html").send(layout({ ...opts, flash, banner: opts.user ? pickBanner(opts.user) : null, path: req.path, progress, boardHref }));
 };
 const needUser = (req, res, next) => (req.user ? next() : res.redirect("/login"));
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "group";
@@ -158,9 +165,10 @@ app.get("/picks", needUser, (req, res) => {
   let lastDay = "";
   const items = games.map((g) => {
     const day = new Date(g.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" });
-    const header = day !== lastDay ? `<h3 class="day">${esc(day)}</h3>` : "";
+    const dayGames = games.filter((x) => new Date(x.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" }) === day);
+    const header = day !== lastDay ? `<h3 class="day"><span>${esc(day.toUpperCase().replace(",", " ·"))}</span>${dayGames.some((x) => x.is_cfp) ? `<b class="pill">PLAYOFF</b>` : `<small>${dayGames.length} game${dayGames.length > 1 ? "s" : ""}</small>`}</h3>` : "";
     lastDay = day;
-    return header + gameCard(g, picks[g.id], n, isLocked(g));
+    return header + gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g));
   }).join("");
   page(res, { title: "My Picks", user: req.user, body: `
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
@@ -168,15 +176,13 @@ app.get("/picks", needUser, (req, res) => {
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
       <button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy link</button></div>
       <p class="muted">How it works: pick a winner in every game, then rank them. Your surest pick gets ${n} points, your coin flip gets 1. In a hurry? Tap <b>Auto-pick favorites</b> below, then change the ones your gut disagrees with.</p></section>` : ""}
-    <section class="pickbar"><div><b id="pickcount">${Object.keys(picks).length}</b>/${n} picked</div>
-      <label>Tiebreaker: ${title ? esc(title.name) : "title game"} total points
-        <input id="tiebreaker" type="number" min="0" max="200" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></label></section>
+    <section class="tb"><label for="tiebreaker">Tiebreaker: total points in the ${title ? esc(title.name) : "title game"}</label>
+        <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>
     <section class="quick">
-      <button class="btn" data-autorank="1">⚡ Auto-pick favorites + rank by Vegas</button>
-      <button class="btn ghost" data-autorank="0">📊 Re-rank my picks by Vegas</button>
-      <a class="btn ghost" href="/picks/rank">↕️ Drag to rank</a>
+      <button class="btn big" data-autorank="1">${ICON.bolt}Auto-pick favorites</button>
+      <a class="btn ghost" href="/picks/rank">Drag to rank</a>
     </section>
-    <p class="muted howto">Tap a team to pick it. Rank with the menu or drag-to-rank: your surest pick gets the most points. Each game locks at kickoff.</p>
+    <p class="muted howto">Tap a team to pick it. The gold number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>
     ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}` });
 });
 
@@ -223,37 +229,57 @@ function loadGroup(req, res) {
   return g;
 }
 
+function movement(groupId, board) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const key = `ranks:${groupId}`;
+  const snap = JSON.parse(kv.get(key) || "null") || { date: today, ranks: {}, prev: {} };
+  if (snap.date !== today) { snap.prev = snap.ranks; snap.date = today; }
+  snap.ranks = Object.fromEntries(board.map((r) => [r.id, r.rank]));
+  kv.set(key, JSON.stringify(snap));
+  return (uid) => (snap.prev[uid] ? snap.prev[uid] - snap.ranks[uid] : 0);
+}
+
 app.get("/g/:slug", needUser, (req, res) => {
   const g = loadGroup(req, res); if (!g) return;
   const board = leaderboard(g.id);
+  const move = movement(g.id, board);
   const roasts = latestRoasts(g.id);
   const games = poolGames();
-  const rows = board.map((r) => `<tr class="${r.busted ? "busted" : ""} ${r.id === req.user.id ? "me" : ""}">
-    <td class="rk">${r.rank}</td>
-    <td><b>${esc(r.name)}</b>${r.role === "commissioner" ? ` <span class="muted">(commish)</span>` : ""}
-      ${roasts.byUser[r.id] ? `<div class="roast">🔥 ${esc(roasts.byUser[r.id])}</div>` : ""}</td>
-    <td class="num"><b>${r.points}</b></td><td class="num">${r.correct}-${r.wrong}</td><td class="num">${r.maxPossible}</td></tr>`).join("");
+  const finals = games.filter((x) => x.status === "post").length;
+  const lastFinal = games.filter((x) => x.status === "post").sort((a, b) => b.kickoff - a.kickoff)[0];
+  const arrow = (r) => { const m = move(r.id); return m > 0 ? `<span class="up">▲ ${m}</span>` : m < 0 ? `<span class="down">▼ ${-m}</span>` : ""; };
+  const dots = (r) => r.recent.length ? `<span class="dots" aria-label="Last ${r.recent.length} results">${r.recent.map((d) => `<i class="${d}"></i>`).join("")}</span>` : "";
+  const podium = board.length >= 3 && finals > 0 ? `<section class="podium">${[board[1], board[0], board[2]].map((r, i) => `<div class="pod p${[2, 1, 3][i]} ${r.id === req.user.id ? "me" : ""}">
+      ${i === 1 ? `<span class="crown">${ICON.crown}</span>` : ""}<span class="pr">${r.rank}</span><span class="pn">${esc(r.name)}</span><span class="pp">${r.points}</span></div>`).join("")}</section>` : "";
+  const rows = board.map((r) => `<div class="prow ${r.busted ? "busted" : ""} ${r.id === req.user.id ? "me" : ""}">
+    <span class="rk">${r.rank}</span>
+    <div class="who"><span class="nm">${esc(r.name)}${r.id === req.user.id ? ` <small>(you)</small>` : ""}${r.role === "commissioner" ? ` <small>commish</small>` : ""} ${arrow(r)}</span>
+      ${roasts.byUser[r.id] ? `<span class="roast">${esc(roasts.byUser[r.id])}</span>` : dots(r)}</div>
+    <span class="pts">${r.points}<small>${r.correct}-${r.wrong}</small></span><span class="max">${r.maxPossible}</span></div>`).join("");
   const graveyard = board.filter((r) => r.busted);
   const locked = games.filter((x) => isLocked(x)).slice(-8).reverse();
   const lockedHtml = locked.map((x) => {
     const p = gamePicks(g.id, x.id);
     const away = p.filter((q) => q.team_id === x.away_id), home = p.filter((q) => q.team_id === x.home_id);
     const tot = away.length + home.length || 1;
+    const pct = (l) => Math.round((l.length / tot) * 100);
     const who = (list) => list.map((q) => `${esc(q.name)} <small>${q.confidence}</small>`).join(", ") || "nobody";
     return `<article class="split"><div class="ghead"><span class="bowl">${esc(x.name)}</span><span class="when">${esc(x.status_detail)}</span></div>
-      <div class="bar"><span style="width:${(away.length / tot) * 100}%;background:${esc(x.away_color)}"></span><span style="width:${(home.length / tot) * 100}%;background:${esc(x.home_color)}"></span></div>
-      <div class="sides"><div><b>${esc(x.away_abbr)}${x.away_score != null ? ` ${x.away_score}` : ""}</b> ${who(away)}</div><div><b>${esc(x.home_abbr)}${x.home_score != null ? ` ${x.home_score}` : ""}</b> ${who(home)}</div></div></article>`;
+      <div class="bar"><span style="width:${pct(away)}%;background:${esc(x.away_color)}"></span><span style="width:${pct(home)}%;background:${esc(x.home_color)}"></span></div>
+      <div class="sides"><div><b>${esc(x.away_abbr)}${x.away_score != null ? ` ${x.away_score}` : ""}</b> <em>${pct(away)}%</em><br>${who(away)}</div><div><b>${esc(x.home_abbr)}${x.home_score != null ? ` ${x.home_score}` : ""}</b> <em>${pct(home)}%</em><br>${who(home)}</div></div></article>`;
   }).join("");
   page(res, { title: g.name, user: req.user, body: `
-    <section class="ghero"><h1>${esc(g.name)}</h1>${g.prize ? `<span class="prize">🏆 ${esc(g.prize)}</span>` : ""}
-      <div class="actions"><a class="btn" href="/picks">🏈 Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
+    <section class="ghero"><span class="kicker">BOWL MADNESS · GROUP</span><h1>${esc(g.name.toUpperCase())}</h1>
+      <div class="meta">${g.prize ? `<span class="prize">PRIZE: ${esc(g.prize)}</span>` : ""}<span>${board.length} player${board.length === 1 ? "" : "s"} · ${finals} of ${games.length} games final</span></div>
+      <div class="actions"><a class="btn" href="/picks">Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
-    ${roasts.recaps[0] ? `<section class="recap"><h2>The Roast</h2><p>${esc(roasts.recaps[0].text)}</p></section>` : ""}
-    <h2>Leaderboard</h2>
-    <table class="board"><thead><tr><th>#</th><th>Player</th><th>Pts</th><th>W-L</th><th>Max</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="muted">Max = the most points still possible. Gray rows can't catch the leader anymore.</p>
-    ${graveyard.length ? `<section class="graveyard"><h2>🪦 Busted Bracket Graveyard</h2><p>${graveyard.map((r) => esc(r.name)).join(" · ")}</p></section>` : ""}
-    ${lockedHtml ? `<h2>Who picked what</h2><p class="muted">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
+    ${roasts.recaps[0] ? `<section class="roastcard"><div class="rhead">${ICON.flame}<b>THE ROAST</b>${lastFinal ? `<span>AFTER ${esc(lastFinal.name.toUpperCase())}</span>` : ""}</div><p>${esc(roasts.recaps[0].text)}</p></section>`
+      : `<section class="roastcard quiet"><div class="rhead">${ICON.flame}<b>THE ROAST</b></div><p>${g.roast_level === "off" ? "Roasts are off for this group." : "Warming up. The first roast drops when the first game goes final."}</p></section>`}
+    ${podium}
+    <section class="lb"><div class="lbh"><span>#</span><span>PLAYER</span><span>PTS</span><span>MAX</span></div>${rows}</section>
+    <p class="muted small">MAX is the most points someone can still reach. Faded rows can't catch the leader anymore.</p>
+    ${graveyard.length ? `<section class="grave"><div class="rhead">${ICON.tomb}<b>BUSTED BRACKET GRAVEYARD</b></div><p>Can't catch the leader anymore: ${graveyard.map((r) => `<b>${esc(r.name)}</b>`).join(", ")}. Rest in peace, sweet confidence points.</p></section>` : ""}
+    ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
 });
 
 app.post("/g/:slug/join", needUser, (req, res) => res.redirect(`/g/${req.params.slug}`));
