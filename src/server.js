@@ -16,7 +16,7 @@ app.use(express.json({ limit: "20kb" }));
 app.use(cookieParser());
 app.use(auth.loadUser);
 
-const FLASH = { saved: "Saved ✓", invite: "New invite link made. The old one no longer works.", synced: "Synced with ESPN ✓", excluded: "Game updated ✓" };
+const FLASH = { saved: "Saved ✓", invite: "New invite link made. The old one no longer works.", synced: "Synced with ESPN ✓", excluded: "Game updated ✓", deleted: "Group deleted." };
 function pickBanner(user) {
   if (!user) return null;
   const mine = userPicks(user.id);
@@ -323,7 +323,12 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
       <button class="btn">Save</button></form>
     ${roastsEnabled() ? "" : `<p class="muted">Roasts are off on this server until an Anthropic API key is set.</p>`}
     <h2>Members (${members.length})</h2><ul class="members">${members.map((m) => `<li>${esc(m.name)} <span class="muted">${esc(m.email)}</span>
-      ${req.user.is_admin ? `<button class="btn tiny ghost" data-copy="${esc(auth.loginLink(m))}">Copy login link</button>` : ""}</li>`).join("")}</ul></section>` });
+      ${req.user.is_admin ? `<button class="btn tiny ghost" data-copy="${esc(auth.loginLink(m))}">Copy login link</button>` : ""}</li>`).join("")}</ul>
+    <h2>Delete this group</h2>
+    <form method="post" action="/g/${esc(g.slug)}/delete" class="stack">
+      <p class="muted">Removes the group, its leaderboard and its roasts for everyone. People keep their picks and their other groups. This can't be undone.</p>
+      <label><input type="checkbox" name="confirm" value="yes" required> Yes, delete ${esc(g.name)}</label>
+      <button class="btn ghost">Delete group</button></form></section>` });
 });
 
 app.post("/g/:slug/settings", needUser, (req, res) => {
@@ -333,6 +338,18 @@ app.post("/g/:slug/settings", needUser, (req, res) => {
   db.prepare("UPDATE groups_ SET name=?, prize=?, roast_context=?, scoring=? WHERE id=?").run(
     String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), String(req.body.roast_context || "").slice(0, 1000), scoring, g.id);
   res.redirect(`/g/${g.slug}/settings?msg=saved`);
+});
+
+app.post("/g/:slug/delete", needUser, (req, res) => {
+  const g = loadGroup(req, res); if (!g) return;
+  if (!isCommish(req, g) || req.body.confirm !== "yes") return res.redirect(`/g/${g.slug}/settings`);
+  db.transaction(() => {
+    db.prepare("DELETE FROM roasts WHERE group_id=?").run(g.id);
+    db.prepare("DELETE FROM memberships WHERE group_id=?").run(g.id);
+    db.prepare("DELETE FROM kv WHERE k=?").run(`ranks:${g.id}`);
+    db.prepare("DELETE FROM groups_ WHERE id=?").run(g.id);
+  })();
+  res.redirect("/?msg=deleted");
 });
 
 app.post("/g/:slug/new-invite", needUser, (req, res) => {
