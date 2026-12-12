@@ -94,6 +94,12 @@ CREATE INDEX IF NOT EXISTS pick_roasts_user ON pick_roasts(user_id, created_at);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 `);
 
+// Small migrations for columns added after launch.
+for (const sql of [
+  "ALTER TABLE pick_roasts ADD COLUMN card TEXT",
+  "ALTER TABLE roasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'roast'",
+]) { try { db.exec(sql); } catch { /* already there */ } }
+
 export const kv = {
   get: (k) => db.prepare("SELECT v FROM kv WHERE k=?").get(k)?.v ?? null,
   set: (k, v) => db.prepare("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(k, String(v)),

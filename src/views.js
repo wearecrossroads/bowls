@@ -93,3 +93,20 @@ export function gameCard(g, pick, n, locked, fav) {
   <div class="gfoot">${foot}</div>
 </article>`;
 }
+
+const STYLE = { chalk: ["#4a9eff", "Chalk"], chaos: ["#FF5A1F", "Chaos"], balanced: ["#2FD47A", "Balanced"], homer: ["#B47CFF", "Homer"], cinderella: ["#FFC23D", "Cinderella"] };
+export function identityCard(name, pr, { compact = false } = {}) {
+  let c = null;
+  try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
+  if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
+  const [color, label] = STYLE[c.style] || STYLE.balanced;
+  const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
+  return `<article class="idcard ${compact ? "compact" : ""}" style="--sc:${color}">
+    <div class="idtop"><span class="idname">${esc(name)}</span><span class="idstyle">${label}</span></div>
+    <h3 class="idtitle">${esc(c.title)}</h3>
+    <p class="idroast">${esc(c.roast)}</p>
+    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, "DISCIPLINE")}</div>
+    <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
+    <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}
+  </article>`;
+}

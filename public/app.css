@@ -140,3 +140,23 @@ h3.day small{font:600 12px Inter,sans-serif;color:var(--muted)}
 .toast.bad{background:var(--bad);color:#fff}
 @media (max-width:420px){.slab{min-height:104px;padding:10px;gap:6px}.slab .logo{width:40px;height:40px}.slab .abbr{font-size:32px}h1{font-size:38px}.hero h1{font-size:56px}}
 .roastcard.mine{margin-top:14px}.tiny-link{margin-left:auto;background:none;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:6px;font:800 11px Inter,sans-serif;padding:4px 8px;cursor:pointer}
+.mine{margin:14px 0}.minehead{display:flex;justify-content:space-between;align-items:center;font:16px var(--disp);letter-spacing:.06em;color:var(--hot);margin-bottom:6px}.minehead span{display:flex;gap:6px;align-items:center}
+.idcard{position:relative;background:linear-gradient(160deg,color-mix(in srgb,var(--sc) 22%,var(--panel)),var(--panel) 60%);border:2px solid var(--sc);border-radius:16px;padding:14px;animation:reveal .5s ease-out}
+.idtop{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:900;letter-spacing:.1em;color:var(--muted)}
+.idstyle{background:var(--sc);color:var(--bg);padding:2px 8px;border-radius:4px}
+.idtitle{font:32px/1 var(--disp);margin:8px 0 6px;color:var(--text)}
+.idroast{margin:0 0 10px;font-weight:600}
+.meters{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0}
+.meter span{display:block;font-size:10px;font-weight:900;letter-spacing:.1em;color:var(--muted);margin-bottom:4px}
+.meter i{display:flex;gap:3px}.meter b{flex:1;height:8px;border-radius:4px;background:#2A3A66}.meter b.on{background:var(--sc)}
+.idsig,.idif{margin:8px 0 0;font-size:14px}.idsig b,.idif b{display:block;font-size:10px;letter-spacing:.1em;color:var(--sc)}
+.idgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.idcard.compact .idtitle{font-size:24px}.idcard.compact .idroast{font-size:14px;margin:0}
+.breaking{display:flex;align-items:stretch;background:#1A0F0A;border:1px solid var(--hot);border-radius:10px;overflow:hidden;margin:12px 0}
+.breaking b{background:var(--hot);color:#fff;font:14px var(--disp);letter-spacing:.08em;padding:8px 10px;font-weight:400;flex:none}
+.crawl{overflow:hidden;white-space:nowrap;flex:1;display:flex;align-items:center}
+.crawl span{display:inline-block;padding-left:100%;animation:crawl 40s linear infinite;font-weight:800;font-size:13px}
+@keyframes crawl{to{transform:translateX(-100%)}}
+@keyframes reveal{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.crawl span{animation:none;padding-left:10px;white-space:normal}.idcard{animation:none}}
+.roastline{font-size:14px;color:#FFD2B8}

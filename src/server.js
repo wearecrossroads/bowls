@@ -1,7 +1,7 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import { db, kv } from "./db.js";
-import { layout, esc, gameCard, ICON } from "./views.js";
+import { layout, esc, gameCard, ICON, identityCard } from "./views.js";
 import * as auth from "./auth.js";
 import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId } from "./picks.js";
 import { startBackups } from "./backup.js";
@@ -179,9 +179,9 @@ app.get("/picks", needUser, (req, res) => {
     ${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
+      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span><button type="button" class="linkish" data-roastme>Re-roast</button></div><div id="myroast">${identityCard(req.user.name, pr)}</div></section>`;
       if (!roastsEnabled()) return "";
-      if (pr) return `<section class="roastcard mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b><button type="button" class="tiny-link" data-roastme>Roast me again</button></div><p id="myroast">${esc(pr.text)}</p></section>`;
-      return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><p id="myroast">${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and your picks get roasted.`} ${slate.picked.length >= 3 ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></section>`;
+      return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
     <section class="tb"><label for="tiebreaker">Tiebreaker: total points in the ${title ? esc(title.name) : "title game"}</label>
         <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>
@@ -227,9 +227,9 @@ app.post("/api/pick", apiGuard, apiWrap((req) => setWinner(req.user.id, String(r
 app.post("/api/confidence", apiGuard, apiWrap((req) => setConfidence(req.user.id, String(req.body.gameId), req.body.value)));
 app.post("/api/roast-me", apiGuard, async (req, res) => {
   try {
-    const text = await roastPicks(req.user.id, { force: true });
-    if (!text) return res.status(400).json({ error: "Make at least 3 picks first" });
-    res.json({ ok: true, roast: text });
+    const card = await roastPicks(req.user.id, { force: true });
+    if (!card) return res.status(400).json({ error: "Make at least 3 picks first" });
+    res.json({ ok: true, html: identityCard(req.user.name, latestPickRoast(req.user.id)) });
   } catch (e) { console.error(e); res.status(500).json({ error: "The roaster is busy. Try again in a minute." }); }
 });
 app.post("/api/autorank", apiGuard, apiWrap((req) => autoRank(req.user.id, !!req.body.fill)));
@@ -292,10 +292,16 @@ app.get("/g/:slug", needUser, (req, res) => {
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
     ${roasts.recaps[0] ? `<section class="roastcard"><div class="rhead">${ICON.flame}<b>THE ROAST</b>${lastFinal ? `<span>AFTER ${esc(lastFinal.name.toUpperCase())}</span>` : ""}</div><p>${esc(roasts.recaps[0].text)}</p></section>`
       : `<section class="roastcard quiet"><div class="rhead">${ICON.flame}<b>THE ROAST</b></div><p>Warming up. The first roast drops when the first game goes final.</p></section>`}
+    ${roasts.headlines.length ? `<section class="breaking"><b>BREAKING</b><div class="crawl"><span>${roasts.headlines.map((h) => esc(h.text)).join("  •  ")}</span></div></section>` : ""}
     ${podium}
     <section class="lb"><div class="lbh"><span>#</span><span>PLAYER</span><span>PTS</span><span>MAX</span></div>${rows}</section>
     <p class="muted small">MAX is the most points someone can still reach. Faded rows can't catch the leader anymore.</p>
     ${graveyard.length ? `<section class="grave"><div class="rhead">${ICON.tomb}<b>BUSTED BRACKET GRAVEYARD</b></div><p>Can't catch the leader anymore: ${graveyard.map((r) => `<b>${esc(r.name)}</b>`).join(", ")}. Rest in peace, sweet confidence points.</p></section>` : ""}
+    ${(() => {
+      if (!games.some((x) => isLocked(x))) return "";
+      const cards = board.map((r) => ({ r, pr: latestPickRoast(r.id) })).filter((x) => x.pr?.card);
+      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true })).join("")}</div>` : "";
+    })()}
     ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
 });
 
