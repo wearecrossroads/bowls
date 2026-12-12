@@ -46,16 +46,18 @@ const isCommish = (req, g) => req.user?.is_admin || membership(g.id, req.user?.i
 app.get("/", (req, res) => {
   if (!req.user) {
     return page(res, { title: "Welcome", body: `<section class="hero">
-      <h1>BOWL <em>MADNESS</em></h1>
-      <p>Pick every bowl. Rank your confidence. Get roasted when you're wrong.</p>
-      <p class="muted">Got an invite link from your group? Open it to join. Already in? <a href="/login">Sign in</a>.</p></section>` });
+      <span class="kick">Family bowl pool · 2026–27 season</span>
+      <h1>Bowl <em>Madness</em></h1>
+      <p class="dek">Pick every bowl game. Bet your confidence. Get roasted when you're wrong.</p>
+      <div class="stub"><div class="a"><b>Admit one</b><span>Every bowl game · Dec. 15 on</span></div><div class="b">NO. 001</div></div>
+      <p>Got an invite link from your group? Open it to join. Already in? <a href="/login">Sign in</a>.</p></section>` });
   }
   const groups = db.prepare("SELECT g.*, m.role FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? ORDER BY g.name").all(req.user.id);
   const cards = groups.map((g) => {
     const board = leaderboard(g.id);
     const me = board.find((r) => r.id === req.user.id);
-    return `<a class="gcard" href="/g/${esc(g.slug)}"><h3>${esc(g.name)}</h3>
-      <span>${board.length} players · you're #${me?.rank ?? "-"} with ${me?.points ?? 0} pts</span>
+    return `<a class="gcard" href="/g/${esc(g.slug)}"><span class="rankbig">#${me?.rank ?? "-"}</span><h3>${esc(g.name)}</h3>
+      <span>${board.length} players · ${me?.points ?? 0} pts</span>
       ${g.prize ? `<span class="prize">🏆 ${esc(g.prize)}</span>` : ""}</a>`;
   }).join("");
   const games = poolGames();
@@ -163,15 +165,12 @@ app.get("/picks", needUser, (req, res) => {
   const n = games.length;
   const title = games.find((g) => g.is_title);
   const simple = simpleOnly(req.user.id);
-  let lastDay = "";
-  const items = games.map((g) => {
-    const day = new Date(g.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" });
-    const dayGames = games.filter((x) => new Date(x.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" }) === day);
-    const header = day !== lastDay ? `<h3 class="day"><span>${esc(day.toUpperCase().replace(",", " ·"))}</span>${dayGames.some((x) => x.is_cfp) ? `<b class="pill">PLAYOFF</b>` : `<small>${dayGames.length} game${dayGames.length > 1 ? "s" : ""}</small>`}</h3>` : "";
-    lastDay = day;
-    return header + gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple);
-  }).join("");
-  page(res, { title: "My Picks", user: req.user, body: `
+  const dayOf = (g) => new Date(g.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "short", day: "numeric" });
+  const days = [];
+  for (const g of games) { const d = dayOf(g); if (days.at(-1)?.d !== d) days.push({ d, games: [] }); days.at(-1).games.push(g); }
+  const items = days.map(({ d, games: dg }) => `<section class="day"><h3><span>${esc(d.replace(",", "").replace(/(\w+) (\w+) (\d+)/, "$1, $2. $3"))}</span>${dg.some((x) => x.is_cfp) ? `<b class="pill">Playoff</b>` : `<small>${dg.length} game${dg.length > 1 ? "s" : ""}</small>`}</h3>
+    <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple)).join("")}</div></section>`).join("");
+  page(res, { title: "My Picks", user: req.user, wide: true, body: `
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
@@ -184,13 +183,13 @@ app.get("/picks", needUser, (req, res) => {
       if (!roastsEnabled()) return "";
       return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
-    <section class="tb"><label for="tiebreaker">Tiebreaker: total points in the ${title ? esc(title.name) : "title game"}</label>
+    <section class="tb"><label for="tiebreaker"><b>Tiebreaker</b>Total points in the ${title ? esc(title.name) : "title game"}</label>
         <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>
     ${simple ? `<p class="howto big">Tap the team you think will win. Every right pick is 1 point!</p>` : `<section class="quick">
       <button class="btn big" data-autorank="1">${ICON.bolt}Auto-pick favorites</button>
       <a class="btn ghost" href="/picks/rank">Drag to rank</a>
     </section>
-    <p class="muted howto">Tap a team to pick it. The gold number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>`}
+    <p class="muted howto">Tap a team to pick it. The yellow number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>`}
     ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}` });
 });
 
@@ -268,7 +267,7 @@ app.get("/g/:slug", needUser, (req, res) => {
   const arrow = (r) => { const m = move(r.id); return m > 0 ? `<span class="up">▲ ${m}</span>` : m < 0 ? `<span class="down">▼ ${-m}</span>` : ""; };
   const dots = (r) => r.recent.length ? `<span class="dots" aria-label="Last ${r.recent.length} results">${r.recent.map((d) => `<i class="${d}"></i>`).join("")}</span>` : "";
   const podium = board.length >= 3 && finals > 0 ? `<section class="podium">${[board[1], board[0], board[2]].map((r, i) => `<div class="pod p${[2, 1, 3][i]} ${r.id === req.user.id ? "me" : ""}">
-      ${i === 1 ? `<span class="crown">${ICON.crown}</span>` : ""}<span class="pr">${r.rank}</span><span class="pn">${esc(r.name)}</span><span class="pp">${r.points}</span></div>`).join("")}</section>` : "";
+      ${i === 1 ? `<span class="crown">${ICON.crown}</span>` : ""}<span class="pr">${r.rank}</span><span class="pn">${esc(r.name)}</span><span class="pp">${r.points} pts</span></div>`).join("")}</section>` : "";
   const rows = board.map((r) => `<div class="prow ${r.busted ? "busted" : ""} ${r.id === req.user.id ? "me" : ""}">
     <span class="rk">${r.rank}</span>
     <div class="who"><span class="nm">${esc(r.name)}${r.id === req.user.id ? ` <small>(you)</small>` : ""}${r.role === "commissioner" ? ` <small>commish</small>` : ""} ${arrow(r)}</span>
@@ -287,8 +286,8 @@ app.get("/g/:slug", needUser, (req, res) => {
       <div class="sides"><div><b>${esc(x.away_abbr)}${x.away_score != null ? ` ${x.away_score}` : ""}</b> <em>${pct(away)}%</em><br>${who(away)}</div><div><b>${esc(x.home_abbr)}${x.home_score != null ? ` ${x.home_score}` : ""}</b> <em>${pct(home)}%</em><br>${who(home)}</div></div></article>`;
   }).join("");
   page(res, { title: g.name, user: req.user, body: `
-    <section class="ghero"><span class="kicker">BOWL MADNESS · GROUP</span><h1>${esc(g.name.toUpperCase())}</h1>
-      <div class="meta">${g.prize ? `<span class="prize">PRIZE: ${esc(g.prize)}</span>` : ""}<span>${board.length} player${board.length === 1 ? "" : "s"} · ${finals} of ${games.length} games final</span></div>
+    <section class="ghero"><span class="kicker">Standings · ${finals} of ${games.length} final</span><h1>${esc(g.name)}</h1>
+      <div class="meta">${g.prize ? `<span class="prize">PRIZE: ${esc(g.prize)}</span>` : ""}<span>${board.length} player${board.length === 1 ? "" : "s"}</span></div>
       <div class="actions"><a class="btn" href="/picks">Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
     ${roasts.recaps[0] ? `<section class="roastcard"><div class="rhead">${ICON.flame}<b>THE ROAST</b>${lastFinal ? `<span>AFTER ${esc(lastFinal.name.toUpperCase())}</span>` : ""}</div><p>${esc(roasts.recaps[0].text)}</p></section>`
