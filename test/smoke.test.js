@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+process.env.DB_PATH = ":memory:";
+process.env.NODE_ENV = "test";
+const { db } = await import("../src/db.js");
+const { storeEvents } = await import("../src/espn.js");
+const P = await import("../src/picks.js");
+const { createUser } = await import("../src/auth.js");
+
+const ev = (id, date, headline, state = "pre", hs = null, as = null, homeWin = false) => ({
+  id, date, competitions: [{ notes: [{ headline }], status: { type: { state, completed: state === "post", shortDetail: state } },
+    odds: [{ details: "HOME -3.5" }],
+    competitors: [
+      { homeAway: "home", score: hs, winner: state === "post" && homeWin, team: { id: `h${id}`, shortDisplayName: `Home${id}`, abbreviation: `H${id}`, color: "aa0000" }, curatedRank: { current: 99 } },
+      { homeAway: "away", score: as, winner: state === "post" && !homeWin, team: { id: `a${id}`, shortDisplayName: `Away${id}`, abbreviation: `A${id}`, color: "0000aa" }, curatedRank: { current: 5 } },
+    ] }],
+});
+const future = new Date(Date.now() + 86400e3).toISOString();
+const past = new Date(Date.now() - 86400e3).toISOString();
+
+test("sync, pick, confidence swap, locks, leaderboard", () => {
+  // Pool start is 2026-12-15; use real-ish future dates by overriding kickoff after insert.
+  const n = storeEvents([ev("1", "2026-12-16T19:00Z", "Bowl One"), ev("2", "2026-12-17T19:00Z", "CFP First Round"), ev("3", "2026-12-18T19:00Z", "Bowl Three"), ev("0", "2026-12-12T19:00Z", "Too Early")]);
+  assert.equal(n, 3);
+  assert.equal(db.prepare("SELECT is_cfp FROM games WHERE id='2'").get().is_cfp, 1);
+  db.prepare("UPDATE games SET kickoff=?").run(Date.parse(future));
+  const u = createUser("Ann", "ann@x.com"), v = createUser("Bob", "bob@x.com");
+  const gid = db.prepare("INSERT INTO groups_(name,slug,invite_code) VALUES ('Fam','fam','c1')").run().lastInsertRowid;
+  db.prepare("INSERT INTO memberships(group_id,user_id) VALUES (?,?),(?,?)").run(gid, u.id, gid, v.id);
+
+  P.setWinner(u.id, "1", "h1"); P.setWinner(u.id, "2", "a2"); P.setWinner(u.id, "3", "h3");
+  let picks = P.userPicks(u.id);
+  assert.deepEqual([picks["1"].confidence, picks["2"].confidence, picks["3"].confidence], [1, 2, 3]);
+  P.setConfidence(u.id, "1", 3); // swap with game 3
+  picks = P.userPicks(u.id);
+  assert.equal(picks["1"].confidence, 3); assert.equal(picks["3"].confidence, 1);
+  assert.throws(() => P.setWinner(u.id, "1", "zzz"));
+  P.setWinner(v.id, "1", "a1");
+
+  // Game 1 kicks off and finishes, home wins
+  db.prepare("UPDATE games SET kickoff=?, status='post', winner_id='h1', home_score=30, away_score=10 WHERE id='1'").run(Date.parse(past));
+  assert.throws(() => P.setWinner(u.id, "1", "a1"), /locked/);
+  // Can't steal a locked value
+  assert.throws(() => P.setConfidence(u.id, "2", 3), /kicked off/);
+  const board = P.leaderboard(gid);
+  assert.equal(board[0].name, "Ann"); assert.equal(board[0].points, 3);
+  assert.equal(board[1].points, 0);
+  assert.equal(board[0].maxPossible, 6);
+  assert.equal(board[1].maxPossible, 3 + 2); // Bob has 1 locked wrong pick at conf 1; 2 open games can still take 3 and 2
+});

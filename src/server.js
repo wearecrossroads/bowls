@@ -1,0 +1,284 @@
+import express from "express";
+import cookieParser from "cookie-parser";
+import { db, kv } from "./db.js";
+import { layout, esc, gameCard } from "./views.js";
+import * as auth from "./auth.js";
+import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError } from "./picks.js";
+import { syncFromEspn } from "./espn.js";
+import { roastGroup, latestRoasts, roastsEnabled } from "./roast.js";
+
+const app = express();
+app.set("trust proxy", 1);
+app.use(express.static("public", { maxAge: "1h" }));
+app.use(express.urlencoded({ extended: false, limit: "20kb" }));
+app.use(express.json({ limit: "20kb" }));
+app.use(cookieParser());
+app.use(auth.loadUser);
+
+const page = (res, opts, status = 200) => res.status(status).type("html").send(layout(opts));
+const needUser = (req, res, next) => (req.user ? next() : res.redirect("/login"));
+const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "group";
+const membership = (gid, uid) => db.prepare("SELECT * FROM memberships WHERE group_id=? AND user_id=?").get(gid, uid);
+const isCommish = (req, g) => req.user?.is_admin || membership(g.id, req.user?.id)?.role === "commissioner";
+
+// ---------- Home ----------
+app.get("/", (req, res) => {
+  if (!req.user) {
+    return page(res, { title: "Welcome", body: `<section class="hero">
+      <h1>BOWL <em>MADNESS</em></h1>
+      <p>Pick every bowl. Rank your confidence. Get roasted when you're wrong.</p>
+      <p class="muted">Got an invite link from your group? Open it to join. Already in? <a href="/login">Sign in</a>.</p></section>` });
+  }
+  const groups = db.prepare("SELECT g.*, m.role FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? ORDER BY g.name").all(req.user.id);
+  const cards = groups.map((g) => {
+    const board = leaderboard(g.id);
+    const me = board.find((r) => r.id === req.user.id);
+    return `<a class="gcard" href="/g/${esc(g.slug)}"><h3>${esc(g.name)}</h3>
+      <span>${board.length} players · you're #${me?.rank ?? "-"} with ${me?.points ?? 0} pts</span>
+      ${g.prize ? `<span class="prize">🏆 ${esc(g.prize)}</span>` : ""}</a>`;
+  }).join("");
+  const games = poolGames();
+  const mine = Object.keys(userPicks(req.user.id)).length;
+  const open = games.filter((g) => !isLocked(g)).length;
+  page(res, { title: "Groups", user: req.user, body: `
+    <section class="cta"><div><b>${mine}/${games.length}</b> games picked · ${open} still open</div><a class="btn" href="/picks">Make picks</a></section>
+    <h2>Your groups</h2><div class="grid">${cards || `<p class="muted">You're not in a group yet. Ask for an invite link.</p>`}</div>
+    ${req.user.is_admin ? `<h2>Start a group</h2><form method="post" action="/groups" class="inline">
+      <input name="name" placeholder="Family, Staff, The Boys..." required maxlength="40"><button class="btn">Create</button></form>` : ""}` });
+});
+
+app.post("/groups", needUser, (req, res) => {
+  if (!req.user.is_admin && process.env.ANYONE_CAN_CREATE_GROUPS !== "true") return res.status(403).send("Only admins can create groups");
+  const name = String(req.body.name || "").trim().slice(0, 40);
+  if (!name) return res.redirect("/");
+  let slug = slugify(name), i = 1;
+  while (db.prepare("SELECT 1 FROM groups_ WHERE slug=?").get(slug)) slug = `${slugify(name)}-${++i}`;
+  const info = db.prepare("INSERT INTO groups_(name,slug,invite_code,created_by) VALUES (?,?,?,?)").run(name, slug, auth.token(9), req.user.id);
+  db.prepare("INSERT INTO memberships(group_id,user_id,role) VALUES (?,?,'commissioner')").run(info.lastInsertRowid, req.user.id);
+  res.redirect(`/g/${slug}/settings`);
+});
+
+// ---------- Join + sign in ----------
+app.get("/join/:code", (req, res) => {
+  const g = db.prepare("SELECT * FROM groups_ WHERE invite_code=?").get(req.params.code);
+  if (!g) return page(res, { title: "Not found", user: req.user, body: `<p>That invite link isn't valid anymore. Ask for a new one.</p>` }, 404);
+  if (req.user) {
+    return page(res, { title: `Join ${g.name}`, user: req.user, body: `<section class="panel"><h1>Join ${esc(g.name)}</h1>
+      <p>Your picks count in every group you're in.</p>
+      <form method="post"><button class="btn">Join ${esc(g.name)}</button></form></section>` });
+  }
+  page(res, { title: `Join ${g.name}`, body: `<section class="panel"><h1>You're invited to ${esc(g.name)}</h1>
+    ${g.prize ? `<p class="prize">🏆 ${esc(g.prize)}</p>` : ""}
+    <form method="post" class="stack">
+      <label>Your name (what the roasts will call you)<input name="name" required maxlength="40" autocomplete="name"></label>
+      <label>Email<input name="email" type="email" required autocomplete="email"></label>
+      <button class="btn">Join and start picking</button></form></section>` });
+});
+
+app.post("/join/:code", async (req, res) => {
+  const g = db.prepare("SELECT * FROM groups_ WHERE invite_code=?").get(req.params.code);
+  if (!g) return res.redirect("/");
+  let user = req.user;
+  if (!user) {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const name = String(req.body.name || "").trim();
+    if (!email.includes("@") || !name) return res.redirect(req.originalUrl);
+    const existing = db.prepare("SELECT * FROM users WHERE email=?").get(email);
+    if (existing) {
+      // Don't sign someone in just because they typed an email. Send a link instead.
+      db.prepare("INSERT OR IGNORE INTO memberships(group_id,user_id) VALUES (?,?)").run(g.id, existing.id);
+      const sent = await auth.sendMagicLink(existing).catch(() => false);
+      return page(res, { title: "Check your email", body: `<section class="panel"><h1>You already have an account</h1>
+        <p>${sent ? "We emailed you a sign-in link." : "Use your personal login link to sign in, or ask the commissioner to resend it."} You've been added to ${esc(g.name)}.</p></section>` });
+    }
+    user = auth.createUser(name, email);
+    auth.startSession(res, user.id);
+  }
+  db.prepare("INSERT OR IGNORE INTO memberships(group_id,user_id) VALUES (?,?)").run(g.id, user.id);
+  res.redirect("/picks?welcome=1");
+});
+
+app.get("/login", (req, res) => page(res, { title: "Sign in", body: `<section class="panel"><h1>Sign in</h1>
+  ${auth.emailEnabled()
+    ? `<form method="post" class="stack"><label>Email<input name="email" type="email" required></label><button class="btn">Email me a link</button></form>`
+    : `<p>Open the personal login link you saved when you joined. Lost it? Ask your commissioner.</p>`}</section>` }));
+
+app.post("/login", async (req, res) => {
+  const user = db.prepare("SELECT * FROM users WHERE email=?").get(String(req.body.email || "").trim().toLowerCase());
+  if (user) await auth.sendMagicLink(user).catch((e) => console.error(e));
+  page(res, { title: "Check your email", body: `<section class="panel"><h1>Check your email</h1><p>If that address is in a group, a sign-in link is on its way.</p></section>` });
+});
+
+app.get("/auth/:t", (req, res) => {
+  const uid = auth.consumeMagicLink(req.params.t);
+  if (!uid) return page(res, { title: "Expired", body: `<p>That link expired. <a href="/login">Get a new one</a>.</p>` }, 400);
+  auth.startSession(res, uid);
+  res.redirect("/");
+});
+
+app.get("/k/:key", (req, res) => {
+  const user = db.prepare("SELECT * FROM users WHERE login_key=?").get(req.params.key);
+  if (!user) return page(res, { title: "Not found", body: `<p>That login link isn't valid.</p>` }, 404);
+  auth.startSession(res, user.id);
+  res.redirect("/");
+});
+
+app.get("/me", needUser, (req, res) => page(res, { title: "Me", user: req.user, body: `<section class="panel"><h1>${esc(req.user.name)}</h1>
+  <p>Your personal login link. Save it or text it to yourself to sign in on another device. Don't share it.</p>
+  <p><button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy my login link</button></p>
+  <form method="post" action="/me/name" class="inline"><input name="name" value="${esc(req.user.name)}" maxlength="40"><button class="btn ghost">Rename</button></form>
+  <form method="post" action="/logout"><button class="btn ghost">Sign out</button></form></section>` }));
+app.post("/me/name", needUser, (req, res) => {
+  const n = String(req.body.name || "").trim().slice(0, 40);
+  if (n) db.prepare("UPDATE users SET name=? WHERE id=?").run(n, req.user.id);
+  res.redirect("/me");
+});
+app.post("/logout", (req, res) => { auth.endSession(req, res); res.redirect("/"); });
+
+// ---------- Picks ----------
+app.get("/picks", needUser, (req, res) => {
+  const games = poolGames();
+  const picks = userPicks(req.user.id);
+  const n = games.length;
+  const title = games.find((g) => g.is_title);
+  let lastDay = "";
+  const items = games.map((g) => {
+    const day = new Date(g.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" });
+    const header = day !== lastDay ? `<h3 class="day">${esc(day)}</h3>` : "";
+    lastDay = day;
+    return header + gameCard(g, picks[g.id], n, isLocked(g));
+  }).join("");
+  page(res, { title: "My Picks", user: req.user, body: `
+    ${req.query.welcome ? `<div class="flash">You're in. Pick a winner for every game, then set confidence: ${n} for your surest pick, 1 for your coin flip. Each number is used once.</div>` : ""}
+    <section class="pickbar"><div><b id="pickcount">${Object.keys(picks).length}</b>/${n} picked</div>
+      <label>Tiebreaker: ${title ? esc(title.name) : "title game"} total points
+        <input id="tiebreaker" type="number" min="0" max="200" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></label></section>
+    <p class="muted howto">Tap a team to pick it. Use the confidence menu to rank: picking a number another game already has swaps them. Games lock at kickoff.</p>
+    ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}` });
+});
+
+const apiGuard = (req, res, next) => (req.get("x-bp") === "1" && req.user ? next() : res.status(403).json({ error: "Sign in again" }));
+const apiWrap = (fn) => (req, res) => {
+  try { fn(req); res.json({ ok: true, picks: userPicks(req.user.id) }); }
+  catch (e) { if (e instanceof PickError) res.status(400).json({ error: e.message }); else { console.error(e); res.status(500).json({ error: "Server error" }); } }
+};
+app.post("/api/pick", apiGuard, apiWrap((req) => setWinner(req.user.id, String(req.body.gameId), String(req.body.teamId))));
+app.post("/api/confidence", apiGuard, apiWrap((req) => setConfidence(req.user.id, String(req.body.gameId), req.body.value)));
+app.post("/api/tiebreaker", apiGuard, apiWrap((req) => setTiebreaker(req.user.id, req.body.value)));
+
+// ---------- Group ----------
+function loadGroup(req, res) {
+  const g = db.prepare("SELECT * FROM groups_ WHERE slug=?").get(req.params.slug);
+  if (!g || (!membership(g.id, req.user.id) && !req.user.is_admin)) { page(res, { title: "Not found", user: req.user, body: "<p>Group not found.</p>" }, 404); return null; }
+  return g;
+}
+
+app.get("/g/:slug", needUser, (req, res) => {
+  const g = loadGroup(req, res); if (!g) return;
+  const board = leaderboard(g.id);
+  const roasts = latestRoasts(g.id);
+  const games = poolGames();
+  const rows = board.map((r) => `<tr class="${r.busted ? "busted" : ""} ${r.id === req.user.id ? "me" : ""}">
+    <td class="rk">${r.rank}</td>
+    <td><b>${esc(r.name)}</b>${r.role === "commissioner" ? ` <span class="muted">(commish)</span>` : ""}
+      ${roasts.byUser[r.id] ? `<div class="roast">🔥 ${esc(roasts.byUser[r.id])}</div>` : ""}</td>
+    <td class="num"><b>${r.points}</b></td><td class="num">${r.correct}-${r.wrong}</td><td class="num">${r.maxPossible}</td></tr>`).join("");
+  const graveyard = board.filter((r) => r.busted);
+  const locked = games.filter((x) => isLocked(x)).slice(-8).reverse();
+  const lockedHtml = locked.map((x) => {
+    const p = gamePicks(g.id, x.id);
+    const away = p.filter((q) => q.team_id === x.away_id), home = p.filter((q) => q.team_id === x.home_id);
+    const tot = away.length + home.length || 1;
+    const who = (list) => list.map((q) => `${esc(q.name)} <small>${q.confidence}</small>`).join(", ") || "nobody";
+    return `<article class="split"><div class="ghead"><span class="bowl">${esc(x.name)}</span><span class="when">${esc(x.status_detail)}</span></div>
+      <div class="bar"><span style="width:${(away.length / tot) * 100}%;background:${esc(x.away_color)}"></span><span style="width:${(home.length / tot) * 100}%;background:${esc(x.home_color)}"></span></div>
+      <div class="sides"><div><b>${esc(x.away_abbr)}${x.away_score != null ? ` ${x.away_score}` : ""}</b> ${who(away)}</div><div><b>${esc(x.home_abbr)}${x.home_score != null ? ` ${x.home_score}` : ""}</b> ${who(home)}</div></div></article>`;
+  }).join("");
+  page(res, { title: g.name, user: req.user, body: `
+    <section class="ghero"><h1>${esc(g.name)}</h1>${g.prize ? `<span class="prize">🏆 ${esc(g.prize)}</span>` : ""}
+      <div class="actions"><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
+      ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
+    ${roasts.recaps[0] ? `<section class="recap"><h2>The Roast</h2><p>${esc(roasts.recaps[0].text)}</p></section>` : ""}
+    <h2>Leaderboard</h2>
+    <table class="board"><thead><tr><th>#</th><th>Player</th><th>Pts</th><th>W-L</th><th>Max</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted">Max = the most points still possible. Gray rows can't catch the leader anymore.</p>
+    ${graveyard.length ? `<section class="graveyard"><h2>🪦 Busted Bracket Graveyard</h2><p>${graveyard.map((r) => esc(r.name)).join(" · ")}</p></section>` : ""}
+    ${lockedHtml ? `<h2>Who picked what</h2><p class="muted">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
+});
+
+app.post("/g/:slug/join", needUser, (req, res) => res.redirect(`/g/${req.params.slug}`));
+
+app.get("/g/:slug/settings", needUser, (req, res) => {
+  const g = loadGroup(req, res); if (!g) return;
+  if (!isCommish(req, g)) return res.redirect(`/g/${g.slug}`);
+  const members = db.prepare("SELECT u.*, m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? ORDER BY u.name").all(g.id);
+  const lvl = (v, label) => `<option value="${v}" ${g.roast_level === v ? "selected" : ""}>${label}</option>`;
+  page(res, { title: `${g.name} settings`, user: req.user, body: `<section class="panel"><h1>${esc(g.name)} settings</h1>
+    <p>Invite link: <button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy</button>
+    <form method="post" action="/g/${esc(g.slug)}/new-invite" class="inline"><button class="btn ghost">Make a new link (old one stops working)</button></form></p>
+    <form method="post" class="stack">
+      <label>Group name<input name="name" value="${esc(g.name)}" maxlength="40"></label>
+      <label>Prize (optional)<input name="prize" value="${esc(g.prize)}" maxlength="80" placeholder="Winner picks the restaurant"></label>
+      <label>Roast level<select name="roast_level">${lvl("off", "Off")}${lvl("mild", "Mild (work safe)")}${lvl("medium", "Medium")}${lvl("spicy", "Spicy")}</select></label>
+      <label>Inside jokes for the roaster (optional)<textarea name="roast_context" maxlength="1000" rows="4" placeholder="Uncle Ray picks Georgia no matter what. Sarah has never watched a game.">${esc(g.roast_context)}</textarea></label>
+      <button class="btn">Save</button></form>
+    ${roastsEnabled() ? "" : `<p class="muted">Roasts are off on this server until an Anthropic API key is set.</p>`}
+    <h2>Members (${members.length})</h2><ul class="members">${members.map((m) => `<li>${esc(m.name)} <span class="muted">${esc(m.email)}</span>
+      ${req.user.is_admin ? `<button class="btn tiny ghost" data-copy="${esc(auth.loginLink(m))}">Copy login link</button>` : ""}</li>`).join("")}</ul></section>` });
+});
+
+app.post("/g/:slug/settings", needUser, (req, res) => {
+  const g = loadGroup(req, res); if (!g) return;
+  if (!isCommish(req, g)) return res.redirect(`/g/${g.slug}`);
+  const level = ["off", "mild", "medium", "spicy"].includes(req.body.roast_level) ? req.body.roast_level : g.roast_level;
+  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_level=?, roast_context=? WHERE id=?").run(
+    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), level, String(req.body.roast_context || "").slice(0, 1000), g.id);
+  res.redirect(`/g/${g.slug}/settings`);
+});
+
+app.post("/g/:slug/new-invite", needUser, (req, res) => {
+  const g = loadGroup(req, res); if (!g) return;
+  if (isCommish(req, g)) db.prepare("UPDATE groups_ SET invite_code=? WHERE id=?").run(auth.token(9), g.id);
+  res.redirect(`/g/${g.slug}/settings`);
+});
+
+// ---------- Admin ----------
+app.post("/admin/sync", needUser, async (req, res) => {
+  if (!req.user.is_admin) return res.sendStatus(403);
+  await runSync();
+  res.redirect("back");
+});
+app.get("/healthz", (_req, res) => res.json({ ok: true, games: poolGames().length, lastSync: kv.get("last_sync") }));
+
+// ---------- Sync loop ----------
+export async function runSync() {
+  try {
+    const n = await syncFromEspn();
+    kv.set("last_sync", new Date().toISOString());
+    const finals = poolGames().filter((g) => g.status === "post" && g.winner_id).map((g) => g.id);
+    const seen = new Set(JSON.parse(kv.get("roasted_finals") || "[]"));
+    const fresh = finals.filter((id) => !seen.has(id));
+    if (fresh.length) {
+      for (const group of db.prepare("SELECT * FROM groups_").all()) {
+        await roastGroup(group, fresh).catch((e) => console.error("roast failed", group.slug, e.message));
+      }
+      kv.set("roasted_finals", JSON.stringify(finals));
+    }
+    console.log(`sync ok: ${n} games, ${fresh.length} new finals`);
+  } catch (e) {
+    console.error("sync failed", e.message);
+  }
+}
+
+function scheduleSync() {
+  const now = Date.now();
+  const busy = poolGames().some((g) => g.status === "in" || (g.status === "pre" && g.kickoff - now < 15 * 60e3 && g.kickoff - now > -3 * 3600e3));
+  setTimeout(async () => { await runSync(); scheduleSync(); }, busy ? 2 * 60e3 : 10 * 60e3);
+}
+
+const PORT = Number(process.env.PORT || 3000);
+if (process.env.NODE_ENV !== "test") {
+  app.listen(PORT, () => console.log(`Bowl Pick 'Em on :${PORT}`));
+  if (process.env.DISABLE_SYNC !== "true") runSync().then(scheduleSync);
+}
+export { app };

@@ -1,0 +1,12 @@
+services:
+  pickem:
+    build: .
+    container_name: bowl-pickem
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:3100:3000"   # only reachable through the reverse proxy
+    volumes:
+      - pickem-data:/data
+volumes:
+  pickem-data:
