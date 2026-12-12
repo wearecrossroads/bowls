@@ -12,6 +12,34 @@ export function createUser(name, email, isAdmin = false) {
   return db.prepare("SELECT * FROM users WHERE id=?").get(info.lastInsertRowid);
 }
 
+// A kid player: name only. The placeholder email is random and never shown or emailed.
+export function createKid(parentId, name) {
+  const info = db.prepare("INSERT INTO users(name,email,login_key,parent_id) VALUES (?,?,?,?)").run(name.trim().slice(0, 40), `kid-${token(9)}@kid.invalid`, token(), parentId);
+  return db.prepare("SELECT * FROM users WHERE id=?").get(info.lastInsertRowid);
+}
+const BACK = "bp_back";
+// Parent hands the device to a kid: remember the parent's session so they can switch back.
+export function switchToKid(req, res, kidId) {
+  const t = token(32);
+  db.prepare("INSERT INTO sessions(token,user_id) VALUES (?,?)").run(t, kidId);
+  res.cookie(BACK, req.cookies?.[COOKIE], { httpOnly: true, sameSite: "lax", secure, maxAge: 1000 * 60 * 60 * 24 * 180 });
+  res.cookie(COOKIE, t, { httpOnly: true, sameSite: "lax", secure, maxAge: 1000 * 60 * 60 * 24 * 180 });
+}
+export function backUser(req) {
+  const b = req.cookies?.[BACK];
+  if (!b || !req.user?.parent_id) return null;
+  return db.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND u.id=?").get(b, req.user.parent_id) || null;
+}
+export function switchBack(req, res) {
+  const parent = backUser(req);
+  if (!parent) return false;
+  const kidT = req.cookies?.[COOKIE];
+  if (kidT) db.prepare("DELETE FROM sessions WHERE token=?").run(kidT);
+  res.cookie(COOKIE, req.cookies[BACK], { httpOnly: true, sameSite: "lax", secure, maxAge: 1000 * 60 * 60 * 24 * 180 });
+  res.clearCookie(BACK);
+  return true;
+}
+
 export function startSession(res, userId) {
   const t = token(32);
   db.prepare("INSERT INTO sessions(token,user_id) VALUES (?,?)").run(t, userId);

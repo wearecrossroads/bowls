@@ -16,7 +16,7 @@ app.use(express.json({ limit: "20kb" }));
 app.use(cookieParser());
 app.use(auth.loadUser);
 
-const FLASH = { saved: "Saved ✓", invite: "New invite link made. The old one no longer works.", synced: "Synced with ESPN ✓", excluded: "Game updated ✓", deleted: "Group deleted." };
+const FLASH = { saved: "Saved ✓", invite: "New invite link made. The old one no longer works.", synced: "Synced with ESPN ✓", excluded: "Game updated ✓", deleted: "Group deleted.", kid: "Kid added ✓" };
 function pickBanner(user) {
   if (!user) return null;
   const mine = userPicks(user.id);
@@ -146,11 +146,50 @@ app.get("/k/:key", (req, res) => {
   res.redirect("/");
 });
 
-app.get("/me", needUser, (req, res) => page(res, { title: "Me", user: req.user, body: `<section class="panel"><h1>${esc(req.user.name)}</h1>
-  <p>Your personal login link. Save it or text it to yourself to sign in on another device. Don't share it.</p>
-  <p><button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy my login link</button></p>
+const kidsOf = (uid) => db.prepare("SELECT * FROM users WHERE parent_id=? ORDER BY name").all(uid);
+const ownsKid = (req, id) => db.prepare("SELECT * FROM users WHERE id=? AND parent_id=?").get(id, req.user.id);
+const backBar = (req) => { const p = auth.backUser(req); return p ? `<form method="post" action="/kids/back" class="savelink"><p>Picking as <b>${esc(req.user.name)}</b>.</p><button class="btn">Switch back to ${esc(p.name)}</button></form>` : ""; };
+
+app.get("/me", needUser, (req, res) => {
+  const kids = kidsOf(req.user.id);
+  const myGroups = db.prepare("SELECT g.* FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? ORDER BY g.name").all(req.user.id);
+  const kidGroups = (k) => db.prepare("SELECT g.name FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? ORDER BY g.name").all(k.id).map((g) => esc(g.name)).join(", ") || "no group yet";
+  page(res, { title: "Me", user: req.user, body: `${backBar(req)}<section class="panel"><h1>${esc(req.user.name)}</h1>
+  ${req.user.parent_id ? "" : `<p>Your personal login link. Save it or text it to yourself to sign in on another device. Don't share it.</p>
+  <p><button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy my login link</button></p>`}
   <form method="post" action="/me/name" class="inline"><input name="name" value="${esc(req.user.name)}" maxlength="40"><button class="btn ghost">Rename</button></form>
-  <form method="post" action="/logout"><button class="btn ghost">Sign out</button></form></section>` }));
+  ${req.user.parent_id ? "" : `<form method="post" action="/logout"><button class="btn ghost">Sign out</button></form>`}</section>
+  ${req.user.parent_id ? "" : `<section class="panel" id="kids"><h2>Kids</h2>
+  <p class="muted">Kids don't need an email. Add them here, then tap "Pick as" to hand them your phone, or copy their link to open on a tablet.</p>
+  ${kids.length ? `<ul class="members">${kids.map((k) => `<li><b>${esc(k.name)}</b> <span class="muted">${kidGroups(k)}</span>
+    <form method="post" action="/kids/${k.id}/switch" class="inline"><button class="btn tiny">Pick as ${esc(k.name)}</button></form>
+    <button class="btn tiny ghost" data-copy="${esc(auth.loginLink(k))}">Copy tablet link</button>
+    <form method="post" action="/kids/${k.id}/remove" class="inline"><button class="btn tiny ghost" name="confirm" value="yes">Remove</button></form></li>`).join("")}</ul>` : ""}
+  ${myGroups.length ? `<form method="post" action="/kids" class="stack">
+    <label>Kid's name<input name="name" maxlength="40" required placeholder="Jack"></label>
+    <label>Group<select name="group">${myGroups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select></label>
+    <button class="btn">Add kid</button></form>` : `<p class="muted">Join a group first, then add kids to it.</p>`}</section>`}` });
+});
+app.post("/kids", needUser, (req, res) => {
+  if (req.user.parent_id) return res.redirect("/me");
+  const name = String(req.body.name || "").trim();
+  const gid = Number(req.body.group);
+  if (!name || !membership(gid, req.user.id)) return res.redirect("/me#kids");
+  const kid = auth.createKid(req.user.id, name);
+  db.prepare("INSERT INTO memberships(group_id,user_id) VALUES (?,?)").run(gid, kid.id);
+  res.redirect("/me?msg=kid#kids");
+});
+app.post("/kids/:id/switch", needUser, (req, res) => {
+  const kid = ownsKid(req, req.params.id); if (!kid) return res.redirect("/me");
+  auth.switchToKid(req, res, kid.id);
+  res.redirect("/picks");
+});
+app.post("/kids/back", needUser, (req, res) => { auth.switchBack(req, res); res.redirect("/me#kids"); });
+app.post("/kids/:id/remove", needUser, (req, res) => {
+  const kid = ownsKid(req, req.params.id);
+  if (kid && req.body.confirm === "yes") db.prepare("DELETE FROM users WHERE id=?").run(kid.id);
+  res.redirect("/me#kids");
+});
 app.post("/me/name", needUser, (req, res) => {
   const n = String(req.body.name || "").trim().slice(0, 40);
   if (n) db.prepare("UPDATE users SET name=? WHERE id=?").run(n, req.user.id);
@@ -170,7 +209,7 @@ app.get("/picks", needUser, (req, res) => {
   for (const g of games) { const d = dayOf(g); if (days.at(-1)?.d !== d) days.push({ d, games: [] }); days.at(-1).games.push(g); }
   const items = days.map(({ d, games: dg }) => `<section class="day"><h3><span>${esc(d.replace(",", "").replace(/(\w+) (\w+) (\d+)/, "$1, $2. $3"))}</span>${dg.some((x) => x.is_cfp) ? `<b class="pill">Playoff</b>` : `<small>${dg.length} game${dg.length > 1 ? "s" : ""}</small>`}</h3>
     <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple)).join("")}</div></section>`).join("");
-  page(res, { title: "My Picks", user: req.user, wide: true, body: `
+  page(res, { title: "My Picks", user: req.user, wide: true, body: `${backBar(req)}
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
@@ -321,7 +360,7 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
       <label>Inside jokes for the roaster (optional)<textarea name="roast_context" maxlength="1000" rows="4" placeholder="Uncle Ray picks Georgia no matter what. Sarah has never watched a game.">${esc(g.roast_context)}</textarea></label>
       <button class="btn">Save</button></form>
     ${roastsEnabled() ? "" : `<p class="muted">Roasts are off on this server until an Anthropic API key is set.</p>`}
-    <h2>Members (${members.length})</h2><ul class="members">${members.map((m) => `<li>${esc(m.name)} <span class="muted">${esc(m.email)}</span>
+    <h2>Members (${members.length})</h2><ul class="members">${members.map((m) => `<li>${esc(m.name)} <span class="muted">${m.parent_id ? "kid player" : esc(m.email)}</span>
       ${req.user.is_admin ? `<button class="btn tiny ghost" data-copy="${esc(auth.loginLink(m))}">Copy login link</button>` : ""}</li>`).join("")}</ul>
     <h2>Delete this group</h2>
     <form method="post" action="/g/${esc(g.slug)}/delete" class="stack">
