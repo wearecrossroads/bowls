@@ -1,5 +1,14 @@
 // Local kickoff times
 const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+function rel(ms) {
+  const d = ms - Date.now();
+  if (d <= 0) return "now";
+  const h = Math.floor(d / 3600e3), m = Math.floor((d % 3600e3) / 60e3);
+  if (h >= 48) return `in ${Math.round(h / 24)} days`;
+  return h ? `in ${h}h ${m}m` : `in ${m}m`;
+}
+document.querySelectorAll("time[data-rel]").forEach((t) => (t.textContent = rel(Number(t.dataset.rel))));
+setTimeout(() => document.querySelector(".flash[role=status]")?.classList.add("fade"), 3000);
 document.querySelectorAll("time[data-ts]").forEach((t) => (t.textContent = fmt.format(new Date(Number(t.dataset.ts)))));
 
 async function post(url, body) {
@@ -46,3 +55,30 @@ const tb = document.getElementById("tiebreaker");
 if (tb) tb.addEventListener("change", async () => {
   try { await post("/api/tiebreaker", { value: Number(tb.value) }); toast("Tiebreaker saved"); } catch (err) { toast(err.message, true); }
 });
+
+// Auto-rank buttons
+document.querySelectorAll("[data-autorank]").forEach((b) => b.addEventListener("click", async () => {
+  const fill = b.dataset.autorank === "1";
+  if (fill && !confirm("Pick the Vegas favorite in every game you haven't picked, then rank all your open picks by the line? You can change anything after.")) return;
+  try { await post("/api/autorank", { fill }); location.reload(); } catch (err) { toast(err.message, true); }
+}));
+
+// Drag-to-rank page
+const list = document.getElementById("ranklist");
+if (list) {
+  const renumber = () => {
+    const vals = [...list.querySelectorAll(".rval")].map((v) => Number(v.textContent)).sort((a, b) => b - a);
+    list.querySelectorAll(".rval").forEach((v, i) => (v.textContent = vals[i]));
+  };
+  if (window.Sortable) Sortable.create(list, { handle: ".handle", animation: 150, onEnd: renumber });
+  list.addEventListener("click", (e) => {
+    const li = e.target.closest("li");
+    if (e.target.closest("[data-up]") && li.previousElementSibling) li.parentNode.insertBefore(li, li.previousElementSibling);
+    if (e.target.closest("[data-down]") && li.nextElementSibling) li.parentNode.insertBefore(li.nextElementSibling, li);
+    renumber();
+  });
+  document.getElementById("saveorder").addEventListener("click", async () => {
+    try { await post("/api/order", { gameIds: [...list.children].map((li) => li.dataset.id) }); toast("Order saved"); setTimeout(() => (location.href = "/picks"), 700); }
+    catch (err) { toast(err.message, true); }
+  });
+}

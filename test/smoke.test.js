@@ -48,3 +48,19 @@ test("sync, pick, confidence swap, locks, leaderboard", () => {
   assert.equal(board[0].maxPossible, 6);
   assert.equal(board[1].maxPossible, 3 + 2); // Bob has 1 locked wrong pick at conf 1; 2 open games can still take 3 and 2
 });
+
+test("auto-rank and reorder", () => {
+  db.prepare("DELETE FROM picks").run(); db.prepare("DELETE FROM games").run();
+  const ev2 = (id, spread) => { const e = ev(id, "2026-12-20T19:00Z", `Bowl ${id}`); e.competitions[0].odds = [{ details: spread }]; return e; };
+  storeEvents([ev2("11", `H11 -14`), ev2("12", `A12 -3`), ev2("13", `H13 -7`)]);
+  db.prepare("UPDATE games SET kickoff=?").run(Date.parse(future));
+  const u = createUser("Cy", "cy@x.com");
+  P.setWinner(u.id, "12", "h12"); // underdog pick
+  P.autoRank(u.id, true);
+  const p = P.userPicks(u.id);
+  assert.equal(p["11"].team_id, "h11"); assert.equal(p["13"].team_id, "h13"); assert.equal(p["12"].team_id, "h12");
+  assert.deepEqual([p["11"].confidence, p["13"].confidence, p["12"].confidence], [3, 2, 1]);
+  P.reorder(u.id, ["12", "11", "13"]);
+  const q = P.userPicks(u.id);
+  assert.deepEqual([q["12"].confidence, q["11"].confidence, q["13"].confidence], [3, 2, 1]);
+});

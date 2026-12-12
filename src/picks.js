@@ -109,3 +109,58 @@ export function gamePicks(groupId, gameId) {
   return db.prepare(`SELECT u.id user_id, u.name, p.team_id, p.confidence FROM memberships m JOIN users u ON u.id=m.user_id
     LEFT JOIN picks p ON p.user_id=u.id AND p.game_id=? WHERE m.group_id=? ORDER BY p.confidence DESC`).all(gameId, groupId);
 }
+
+// "UGA -7.5" -> { favId, pts }. Returns null if there's no usable line.
+export function parseSpread(g) {
+  const m = /^\s*([A-Za-z0-9&.'-]+)\s+-(\d+(?:\.\d+)?)/.exec(g.spread || "");
+  if (!m) return null;
+  const abbr = m[1].toUpperCase();
+  const same = (x) => { x = (x || "").toUpperCase(); return x && (x === abbr || x.startsWith(abbr) || abbr.startsWith(x)); };
+  const h = same(g.home_abbr), a = same(g.away_abbr);
+  const favId = h && !a ? g.home_id : a && !h ? g.away_id : null; // ESPN sometimes uses AF for AFA
+  return favId ? { favId, pts: Number(m[2]) } : null;
+}
+export const favoriteId = (g) => parseSpread(g)?.favId ?? null;
+
+// Give the open picks (in the given order, most confident first) the highest values not held by locked picks.
+function assignValues(userId, orderedGameIds) {
+  const n = poolSize();
+  const picks = db.prepare("SELECT p.*, g.status, g.kickoff FROM picks p JOIN games g ON g.id=p.game_id WHERE p.user_id=?").all(userId);
+  const held = new Set(picks.filter((p) => isLocked(p)).map((p) => p.confidence));
+  const open = new Set(picks.filter((p) => !isLocked(p)).map((p) => p.game_id));
+  const ids = orderedGameIds.filter((id) => open.has(id));
+  for (const p of picks) if (open.has(p.game_id) && !ids.includes(p.game_id)) ids.push(p.game_id); // keep any not listed at the bottom
+  const values = [];
+  for (let v = n; v >= 1 && values.length < ids.length; v--) if (!held.has(v)) values.push(v);
+  const now = Date.now();
+  const tmp = db.prepare("UPDATE picks SET confidence=? WHERE user_id=? AND game_id=?");
+  ids.forEach((id, i) => tmp.run(-1 - i, userId, id));
+  const set = db.prepare("UPDATE picks SET confidence=?, updated_at=? WHERE user_id=? AND game_id=?");
+  ids.forEach((id, i) => set.run(values[i], now, userId, id));
+}
+
+export const reorder = db.transaction((userId, gameIds) => {
+  if (!Array.isArray(gameIds)) throw new PickError("Bad order");
+  assignValues(userId, gameIds.map(String));
+});
+
+// Pick the favorite in any open game you haven't picked (optional), then rank by how sure the line says you should be.
+export const autoRank = db.transaction((userId, fillPicks) => {
+  const games = poolGames().filter((g) => !isLocked(g) && g.home_id && g.away_id);
+  if (fillPicks) {
+    const mine = userPicks(userId);
+    for (const g of games) {
+      if (mine[g.id]) continue;
+      const fav = favoriteId(g) || ((g.home_rank || 99) <= (g.away_rank || 99) ? g.home_id : g.away_id);
+      db.prepare("INSERT INTO picks(user_id,game_id,team_id,confidence,updated_at) VALUES (?,?,?,?,?)").run(userId, g.id, fav, -1000 - Number(g.id) % 100000, Date.now());
+    }
+  }
+  const mine = userPicks(userId);
+  const score = (g) => {
+    const s = parseSpread(g);
+    if (!s) return 0;
+    return mine[g.id]?.team_id === s.favId ? s.pts : -s.pts; // picking the underdog = least sure
+  };
+  const order = games.filter((g) => mine[g.id]).sort((a, b) => score(b) - score(a)).map((g) => g.id);
+  assignValues(userId, order);
+});

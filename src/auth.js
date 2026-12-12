@@ -55,7 +55,7 @@ export async function sendMagicLink(user) {
     method: "POST",
     headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({
-      from: process.env.EMAIL_FROM || "Bowl Pick 'Em <picks@example.com>",
+      from: process.env.EMAIL_FROM || process.env.RESEND_FROM_EMAIL || "Bowl Pick 'Em <picks@example.com>",
       to: [user.email],
       subject: "Your Bowl Pick 'Em sign-in link",
       text: `Hey ${user.name},\n\nTap to sign in: ${link}\n\nThis link works once and expires in 30 minutes.`,

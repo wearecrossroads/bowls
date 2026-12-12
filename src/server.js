@@ -3,7 +3,8 @@ import cookieParser from "cookie-parser";
 import { db, kv } from "./db.js";
 import { layout, esc, gameCard } from "./views.js";
 import * as auth from "./auth.js";
-import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError } from "./picks.js";
+import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId } from "./picks.js";
+import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
 import { roastGroup, latestRoasts, roastsEnabled } from "./roast.js";
 
@@ -15,7 +16,20 @@ app.use(express.json({ limit: "20kb" }));
 app.use(cookieParser());
 app.use(auth.loadUser);
 
-const page = (res, opts, status = 200) => res.status(status).type("html").send(layout(opts));
+const FLASH = { saved: "Saved ✓", invite: "New invite link made. The old one no longer works.", synced: "Synced with ESPN ✓", excluded: "Game updated ✓" };
+function pickBanner(user) {
+  if (!user) return null;
+  const mine = userPicks(user.id);
+  const open = poolGames().filter((g) => !isLocked(g));
+  const unpicked = open.filter((g) => !mine[g.id] && g.home_id && g.away_id);
+  if (!unpicked.length) return null;
+  return { count: unpicked.length, next: Math.min(...unpicked.map((g) => g.kickoff)) };
+}
+const page = (res, opts, status = 200) => {
+  const req = res.req;
+  const flash = opts.flash || FLASH[req.query?.msg];
+  res.status(status).type("html").send(layout({ ...opts, flash, banner: opts.user ? pickBanner(opts.user) : null, path: req.path }));
+};
 const needUser = (req, res, next) => (req.user ? next() : res.redirect("/login"));
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "group";
 const membership = (gid, uid) => db.prepare("SELECT * FROM memberships WHERE group_id=? AND user_id=?").get(gid, uid);
@@ -131,7 +145,7 @@ app.get("/me", needUser, (req, res) => page(res, { title: "Me", user: req.user, 
 app.post("/me/name", needUser, (req, res) => {
   const n = String(req.body.name || "").trim().slice(0, 40);
   if (n) db.prepare("UPDATE users SET name=? WHERE id=?").run(n, req.user.id);
-  res.redirect("/me");
+  res.redirect("/me?msg=saved");
 });
 app.post("/logout", (req, res) => { auth.endSession(req, res); res.redirect("/"); });
 
@@ -149,12 +163,46 @@ app.get("/picks", needUser, (req, res) => {
     return header + gameCard(g, picks[g.id], n, isLocked(g));
   }).join("");
   page(res, { title: "My Picks", user: req.user, body: `
-    ${req.query.welcome ? `<div class="flash">You're in. Pick a winner for every game, then set confidence: ${n} for your surest pick, 1 for your coin flip. Each number is used once.</div>` : ""}
+    ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
+      <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
+      <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
+      <button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy link</button></div>
+      <p class="muted">How it works: pick a winner in every game, then rank them. Your surest pick gets ${n} points, your coin flip gets 1. In a hurry? Tap <b>Auto-pick favorites</b> below, then change the ones your gut disagrees with.</p></section>` : ""}
     <section class="pickbar"><div><b id="pickcount">${Object.keys(picks).length}</b>/${n} picked</div>
       <label>Tiebreaker: ${title ? esc(title.name) : "title game"} total points
         <input id="tiebreaker" type="number" min="0" max="200" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></label></section>
-    <p class="muted howto">Tap a team to pick it. Use the confidence menu to rank: picking a number another game already has swaps them. Games lock at kickoff.</p>
+    <section class="quick">
+      <button class="btn" data-autorank="1">⚡ Auto-pick favorites + rank by Vegas</button>
+      <button class="btn ghost" data-autorank="0">📊 Re-rank my picks by Vegas</button>
+      <a class="btn ghost" href="/picks/rank">↕️ Drag to rank</a>
+    </section>
+    <p class="muted howto">Tap a team to pick it. Rank with the menu or drag-to-rank: your surest pick gets the most points. Each game locks at kickoff.</p>
     ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}` });
+});
+
+app.get("/picks/rank", needUser, (req, res) => {
+  const games = poolGames();
+  const byId = Object.fromEntries(games.map((g) => [g.id, g]));
+  const picks = Object.values(userPicks(req.user.id)).filter((p) => byId[p.game_id]).sort((a, b) => b.confidence - a.confidence);
+  const open = picks.filter((p) => !isLocked(byId[p.game_id]));
+  const locked = picks.filter((p) => isLocked(byId[p.game_id]));
+  const row = (p, canMove) => {
+    const g = byId[p.game_id];
+    const side = p.team_id === g.home_id ? "home" : "away";
+    const other = side === "home" ? "away" : "home";
+    const fav = favoriteId(g);
+    return `<li class="rrow ${canMove ? "" : "locked"}" data-id="${esc(g.id)}" style="--tc:${esc(g[side + "_color"])}">
+      <span class="rval">${p.confidence}</span>
+      ${g[side + "_logo"] ? `<img src="${esc(g[side + "_logo"])}" alt="">` : ""}
+      <span class="rtxt"><b>${esc(g[side + "_name"])}</b>${fav && fav !== p.team_id ? ` <span class="dog">🐶 upset</span>` : ""}<small>over ${esc(g[other + "_name"])} · ${esc(g.name)}</small></span>
+      ${canMove ? `<span class="rbtns"><button type="button" data-up>▲</button><button type="button" data-down>▼</button></span><span class="handle">⠿</span>` : `<span>🔒</span>`}</li>`;
+  };
+  page(res, { title: "Rank my picks", user: req.user, body: `
+    <h1>Rank your picks</h1><p class="muted">Top = most confident = most points. Drag the handle or use the arrows, then save.</p>
+    ${open.length ? `<ol id="ranklist" class="ranklist">${open.map((p) => row(p, true)).join("")}</ol>
+      <div class="savebar"><a class="btn ghost" href="/picks">Back</a><button class="btn" id="saveorder">Save order</button></div>` : `<p>No open picks to rank yet. <a href="/picks">Make some picks</a>.</p>`}
+    ${locked.length ? `<h2>Locked</h2><ol class="ranklist">${locked.map((p) => row(p, false)).join("")}</ol>` : ""}
+    <script src="/sortable.min.js"></script>` });
 });
 
 const apiGuard = (req, res, next) => (req.get("x-bp") === "1" && req.user ? next() : res.status(403).json({ error: "Sign in again" }));
@@ -164,6 +212,8 @@ const apiWrap = (fn) => (req, res) => {
 };
 app.post("/api/pick", apiGuard, apiWrap((req) => setWinner(req.user.id, String(req.body.gameId), String(req.body.teamId))));
 app.post("/api/confidence", apiGuard, apiWrap((req) => setConfidence(req.user.id, String(req.body.gameId), req.body.value)));
+app.post("/api/autorank", apiGuard, apiWrap((req) => autoRank(req.user.id, !!req.body.fill)));
+app.post("/api/order", apiGuard, apiWrap((req) => reorder(req.user.id, req.body.gameIds)));
 app.post("/api/tiebreaker", apiGuard, apiWrap((req) => setTiebreaker(req.user.id, req.body.value)));
 
 // ---------- Group ----------
@@ -196,7 +246,7 @@ app.get("/g/:slug", needUser, (req, res) => {
   }).join("");
   page(res, { title: g.name, user: req.user, body: `
     <section class="ghero"><h1>${esc(g.name)}</h1>${g.prize ? `<span class="prize">🏆 ${esc(g.prize)}</span>` : ""}
-      <div class="actions"><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
+      <div class="actions"><a class="btn" href="/picks">🏈 Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
     ${roasts.recaps[0] ? `<section class="recap"><h2>The Roast</h2><p>${esc(roasts.recaps[0].text)}</p></section>` : ""}
     <h2>Leaderboard</h2>
@@ -233,20 +283,41 @@ app.post("/g/:slug/settings", needUser, (req, res) => {
   const level = ["off", "mild", "medium", "spicy"].includes(req.body.roast_level) ? req.body.roast_level : g.roast_level;
   db.prepare("UPDATE groups_ SET name=?, prize=?, roast_level=?, roast_context=? WHERE id=?").run(
     String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), level, String(req.body.roast_context || "").slice(0, 1000), g.id);
-  res.redirect(`/g/${g.slug}/settings`);
+  res.redirect(`/g/${g.slug}/settings?msg=saved`);
 });
 
 app.post("/g/:slug/new-invite", needUser, (req, res) => {
   const g = loadGroup(req, res); if (!g) return;
   if (isCommish(req, g)) db.prepare("UPDATE groups_ SET invite_code=? WHERE id=?").run(auth.token(9), g.id);
-  res.redirect(`/g/${g.slug}/settings`);
+  res.redirect(`/g/${g.slug}/settings?msg=invite`);
 });
 
 // ---------- Admin ----------
+app.get("/admin", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.redirect("/");
+  const games = db.prepare("SELECT * FROM games ORDER BY kickoff").all();
+  const users = db.prepare("SELECT COUNT(*) n FROM users").get().n;
+  page(res, { title: "Admin", user: req.user, body: `<h1>Admin</h1>
+    <section class="panel"><p>Last ESPN sync: <b>${esc(kv.get("last_sync") || "never")}</b> · ${users} players · roasts ${roastsEnabled() ? "on" : "off (no API key)"}</p>
+    <form method="post" action="/admin/sync"><button class="btn">Sync with ESPN now</button></form></section>
+    <h2>Games in the pool</h2><p class="muted">Drop a cancelled or postponed game. Dropping deletes everyone's pick on it.</p>
+    <table class="board"><tbody>${games.map((g) => `<tr class="${g.excluded ? "busted" : ""}"><td><time data-ts="${g.kickoff}"></time></td>
+      <td><b>${esc(g.name)}</b><br><small>${esc(g.away_abbr)} vs ${esc(g.home_abbr)} · ${esc(g.status_detail || g.status)}</small></td>
+      <td><form method="post" action="/admin/games/${esc(g.id)}/${g.excluded ? "include" : "exclude"}"><button class="btn tiny ghost">${g.excluded ? "Put back" : "Drop"}</button></form></td></tr>`).join("")}</tbody></table>` });
+});
+app.post("/admin/games/:id/:action", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.sendStatus(403);
+  const ex = req.params.action === "exclude" ? 1 : 0;
+  db.transaction(() => {
+    db.prepare("UPDATE games SET excluded=? WHERE id=?").run(ex, req.params.id);
+    if (ex) db.prepare("DELETE FROM picks WHERE game_id=?").run(req.params.id);
+  })();
+  res.redirect("/admin?msg=excluded");
+});
 app.post("/admin/sync", needUser, async (req, res) => {
   if (!req.user.is_admin) return res.sendStatus(403);
   await runSync();
-  res.redirect("back");
+  res.redirect("/admin?msg=synced");
 });
 app.get("/healthz", (_req, res) => res.json({ ok: true, games: poolGames().length, lastSync: kv.get("last_sync") }));
 
@@ -280,5 +351,6 @@ const PORT = Number(process.env.PORT || 3000);
 if (process.env.NODE_ENV !== "test") {
   app.listen(PORT, () => console.log(`Bowl Pick 'Em on :${PORT}`));
   if (process.env.DISABLE_SYNC !== "true") runSync().then(scheduleSync);
+  startBackups();
 }
 export { app };

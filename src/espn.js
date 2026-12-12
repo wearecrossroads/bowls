@@ -12,7 +12,7 @@ function teamFields(c) {
   const t = c.team || {};
   const rank = c.curatedRank?.current;
   return {
-    id: t.id && t.id !== "-1" ? String(t.id) : null,
+    id: t.id && !String(t.id).startsWith("-") && t.abbreviation !== "TBD" ? String(t.id) : null,
     name: t.shortDisplayName || t.displayName || t.location || "TBD",
     abbr: t.abbreviation || "TBD",
     logo: t.logo || t.logos?.[0]?.href || "",
@@ -22,6 +22,14 @@ function teamFields(c) {
     score: c.score != null && c.score !== "" ? Number(c.score) : null,
     winner: !!c.winner,
   };
+}
+
+// "College Football Playoff Quarterfinal at the Vrbo Fiesta Bowl" -> "CFP Quarterfinal · Vrbo Fiesta Bowl"
+export function shortName(label) {
+  let s = label.replace(/\s+presented by.*$/i, "").trim();
+  s = s.replace(/^College Football Playoff (First Round|Quarterfinal|Semifinal)( Game)?( at the )?/i, (_m, round, _g, at) => `CFP ${round}${at ? " · " : ""}`);
+  s = s.replace(/^College Football Playoff National Championship/i, "CFP National Championship");
+  return s.trim();
 }
 
 export function parseEvent(ev) {
@@ -37,7 +45,7 @@ export function parseEvent(ev) {
   if (st.completed) winnerId = home.winner ? home.id : away.winner ? away.id : null;
   return {
     id: String(ev.id),
-    name: label.replace(/\s+presented by.*$/i, "").trim(),
+    name: shortName(label),
     kickoff: Date.parse(ev.date),
     status: st.state || "pre",
     status_detail: st.shortDetail || st.detail || "",

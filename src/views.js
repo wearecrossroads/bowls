@@ -1,6 +1,6 @@
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-export function layout({ title, user, body, flash }) {
+export function layout({ title, user, body, flash, banner, path }) {
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Bowl Pick 'Em</title>
@@ -11,9 +11,11 @@ export function layout({ title, user, body, flash }) {
 </head><body>
 <header class="top">
   <a class="brand" href="/"><span class="ball">🏈</span> BOWL <em>MADNESS</em></a>
-  ${user ? `<nav><a href="/picks">My Picks</a><a href="/">Groups</a><a href="/me">${esc(user.name)}</a></nav>` : ""}
+  ${user ? `<nav><a href="/picks">My Picks</a><a href="/">Groups</a>${user.is_admin ? `<a href="/admin">Admin</a>` : ""}<a href="/me">${esc(user.name)}</a></nav>` : ""}
 </header>
-${flash ? `<div class="flash">${esc(flash)}</div>` : ""}
+${flash ? `<div class="flash" role="status">${esc(flash)}</div>` : ""}
+${banner && path !== "/picks" ? `<a class="banner" href="/picks">⏰ ${banner.count} unpicked game${banner.count > 1 ? "s" : ""} · next one locks <time data-rel="${banner.next}"></time> → Pick now</a>` : ""}
+${banner && path === "/picks" ? `<div class="banner">⏰ ${banner.count} unpicked · next one locks <time data-rel="${banner.next}"></time></div>` : ""}
 <main>${body}</main>
 <footer>Picks lock at kickoff. Roasts by Claude. No money, just bragging rights.</footer>
 <script src="/app.js" defer></script>
