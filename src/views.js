@@ -70,7 +70,7 @@ function teamSlab(g, side, pick, locked, fav) {
   </button>`;
 }
 
-export function gameCard(g, pick, n, locked, fav) {
+export function gameCard(g, pick, n, locked, fav, simple = false) {
   const result = g.status === "post" && pick ? (pick.team_id === g.winner_id ? "right" : "wrong") : "";
   const opts = Array.from({ length: n }, (_, i) => n - i).map((v) => `<option value="${v}" ${pick?.confidence === v ? "selected" : ""}>${v}</option>`).join("");
   const when = g.status === "pre" ? `<time data-ts="${g.kickoff}"></time>` : esc(g.status_detail);
@@ -78,9 +78,11 @@ export function gameCard(g, pick, n, locked, fav) {
   let foot;
   if (locked) {
     foot = `<span class="line">${ICON.lock}${g.status === "post" ? "Final" : g.status === "in" ? "Live" : "Locked"}</span>
-      <span class="res ${result}">${pick ? (result === "right" ? `+${pick.confidence} PTS` : result === "wrong" ? `0 of ${pick.confidence}` : `${pick.confidence} PTS ON IT`) : "NO PICK"}</span>`;
+      <span class="res ${result}">${pick ? (simple ? (result === "right" ? "RIGHT!" : result === "wrong" ? "MISSED" : "PICKED") : result === "right" ? `+${pick.confidence} PTS` : result === "wrong" ? `0 of ${pick.confidence}` : `${pick.confidence} PTS ON IT`) : "NO PICK"}</span>`;
   } else if (tbd) {
     foot = `<span class="line gold">Opponent decided by an earlier playoff game</span>`;
+  } else if (simple) {
+    foot = `<span class="line">${g.spread ? `Line: ${esc(g.spread)}` : ""}</span><span class="line ${pick ? "gold" : ""}">${pick ? "Picked ✓" : "Tap a team"}</span>`;
   } else {
     foot = `<span class="line ${pick && fav && pick.team_id !== fav ? "hot" : ""}">${g.spread ? (pick && fav && pick.team_id !== fav ? `Vegas says ${esc(g.spread.replace(/\s*-/, " by "))}` : `Line: ${esc(g.spread)}`) : "No line yet"}</span>
       <span class="conf ${pick ? "" : "off"}"><button type="button" data-step="-1" data-g="${esc(g.id)}" aria-label="Less confident" ${pick ? "" : "disabled"}>−</button>

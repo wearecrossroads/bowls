@@ -64,3 +64,17 @@ test("auto-rank and reorder", () => {
   const q = P.userPicks(u.id);
   assert.deepEqual([q["12"].confidence, q["11"].confidence, q["13"].confidence], [3, 2, 1]);
 });
+
+test("simple scoring: 1 point per correct pick", () => {
+  const u = createUser("Kid", "kid@x.com");
+  const gid = db.prepare("INSERT INTO groups_(name,slug,invite_code,scoring) VALUES ('Kids','kids','c9','simple')").run().lastInsertRowid;
+  db.prepare("INSERT INTO memberships(group_id,user_id) VALUES (?,?)").run(gid, u.id);
+  assert.equal(P.simpleOnly(u.id), true);
+  const open = P.poolGames().filter((g) => !P.isLocked(g));
+  for (const g of open) P.setWinner(u.id, g.id, g.home_id);
+  const fin = P.poolGames().find((g) => g.winner_id);
+  if (fin) db.prepare("INSERT OR REPLACE INTO picks(user_id,game_id,team_id,confidence) VALUES (?,?,?,?)").run(u.id, fin.id, fin.winner_id, 99);
+  const row = P.leaderboard(gid).find((r) => r.id === u.id || r.user_id === u.id);
+  if (fin) assert.equal(row.points, 1);
+  assert.equal(row.maxPossible, (fin ? 1 : 0) + open.length);
+});

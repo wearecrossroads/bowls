@@ -65,7 +65,15 @@ export const setTiebreaker = (userId, value) => {
 };
 
 // Leaderboard for a group. Picks are global per person; groups just pick who you're compared with.
+export const groupScoring = (groupId) => db.prepare("SELECT scoring FROM groups_ WHERE id=?").get(groupId)?.scoring || "confidence";
+// True when every group this person is in scores 1 point per win, so they never need confidence numbers.
+export const simpleOnly = (userId) => {
+  const rows = db.prepare("SELECT g.scoring FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=?").all(userId);
+  return rows.length > 0 && rows.every((r) => r.scoring === "simple");
+};
+
 export function leaderboard(groupId) {
+  const simple = groupScoring(groupId) === "simple";
   const games = poolGames();
   const byId = Object.fromEntries(games.map((g) => [g.id, g]));
   const n = games.length;
@@ -80,15 +88,15 @@ export function leaderboard(groupId) {
       used.add(p.confidence);
       const g = byId[p.game_id];
       if (g.status === "post" && g.winner_id) {
-        if (p.team_id === g.winner_id) { points += p.confidence; correct++; if (!best || p.confidence > best.confidence) best = { ...p, game: g }; }
+        if (p.team_id === g.winner_id) { points += simple ? 1 : p.confidence; correct++; if (!best || p.confidence > best.confidence) best = { ...p, game: g }; }
         else { wrong++; if (!worst || p.confidence > worst.confidence) worst = { ...p, game: g }; }
-      } else pending += p.confidence;
+      } else pending += simple ? 1 : p.confidence;
     }
     // Unpicked games that are still open could still earn the top unused values.
     const openUnpicked = games.filter((g) => !isLocked(g) && !picks.find((p) => p.game_id === g.id)).length;
     const unused = [];
     for (let v = n; v >= 1 && unused.length < openUnpicked; v--) if (!used.has(v)) unused.push(v);
-    const maxPossible = points + pending + unused.reduce((a, b) => a + b, 0);
+    const maxPossible = points + pending + (simple ? openUnpicked : unused.reduce((a, b) => a + b, 0));
     const recent = games.filter((g) => g.status === "post" && g.winner_id).slice(-5).map((g) => {
       const p = picks.find((q) => q.game_id === g.id);
       return p ? (p.team_id === g.winner_id ? "w" : "l") : "n";

@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 for (const sql of [
   "ALTER TABLE pick_roasts ADD COLUMN card TEXT",
   "ALTER TABLE roasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'roast'",
+  "ALTER TABLE groups_ ADD COLUMN scoring TEXT NOT NULL DEFAULT 'confidence'", // confidence or simple
 ]) { try { db.exec(sql); } catch { /* already there */ } }
 
 export const kv = {

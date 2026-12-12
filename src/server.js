@@ -3,7 +3,7 @@ import cookieParser from "cookie-parser";
 import { db, kv } from "./db.js";
 import { layout, esc, gameCard, ICON, identityCard } from "./views.js";
 import * as auth from "./auth.js";
-import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId } from "./picks.js";
+import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId, simpleOnly, groupScoring } from "./picks.js";
 import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
 import { roastGroup, latestRoasts, roastsEnabled, schedulePickRoast, latestPickRoast, roastPicks, pickSlate } from "./roast.js";
@@ -162,20 +162,21 @@ app.get("/picks", needUser, (req, res) => {
   const picks = userPicks(req.user.id);
   const n = games.length;
   const title = games.find((g) => g.is_title);
+  const simple = simpleOnly(req.user.id);
   let lastDay = "";
   const items = games.map((g) => {
     const day = new Date(g.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" });
     const dayGames = games.filter((x) => new Date(x.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" }) === day);
     const header = day !== lastDay ? `<h3 class="day"><span>${esc(day.toUpperCase().replace(",", " ·"))}</span>${dayGames.some((x) => x.is_cfp) ? `<b class="pill">PLAYOFF</b>` : `<small>${dayGames.length} game${dayGames.length > 1 ? "s" : ""}</small>`}</h3>` : "";
     lastDay = day;
-    return header + gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g));
+    return header + gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple);
   }).join("");
   page(res, { title: "My Picks", user: req.user, body: `
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
       <button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy link</button></div>
-      <p class="muted">How it works: pick a winner in every game, then rank them. Your surest pick gets ${n} points, your coin flip gets 1. In a hurry? Tap <b>Auto-pick favorites</b> below, then change the ones your gut disagrees with.</p></section>` : ""}
+      ${simple ? `<p class="muted">How it works: tap the team you think will win each game. Every right pick is 1 point.</p>` : `<p class="muted">How it works: pick a winner in every game, then rank them. Your surest pick gets ${n} points, your coin flip gets 1. In a hurry? Tap <b>Auto-pick favorites</b> below, then change the ones your gut disagrees with.</p>`}</section>` : ""}
     ${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
@@ -185,11 +186,11 @@ app.get("/picks", needUser, (req, res) => {
     })()}
     <section class="tb"><label for="tiebreaker">Tiebreaker: total points in the ${title ? esc(title.name) : "title game"}</label>
         <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>
-    <section class="quick">
+    ${simple ? `<p class="howto big">Tap the team you think will win. Every right pick is 1 point!</p>` : `<section class="quick">
       <button class="btn big" data-autorank="1">${ICON.bolt}Auto-pick favorites</button>
       <a class="btn ghost" href="/picks/rank">Drag to rank</a>
     </section>
-    <p class="muted howto">Tap a team to pick it. The gold number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>
+    <p class="muted howto">Tap a team to pick it. The gold number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>`}
     ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}` });
 });
 
@@ -280,7 +281,7 @@ app.get("/g/:slug", needUser, (req, res) => {
     const away = p.filter((q) => q.team_id === x.away_id), home = p.filter((q) => q.team_id === x.home_id);
     const tot = away.length + home.length || 1;
     const pct = (l) => Math.round((l.length / tot) * 100);
-    const who = (list) => list.map((q) => `${esc(q.name)} <small>${q.confidence}</small>`).join(", ") || "nobody";
+    const who = (list) => list.map((q) => `${esc(q.name)}${g.scoring === "simple" ? "" : ` <small>${q.confidence}</small>`}`).join(", ") || "nobody";
     return `<article class="split"><div class="ghead"><span class="bowl">${esc(x.name)}</span><span class="when">${esc(x.status_detail)}</span></div>
       <div class="bar"><span style="width:${pct(away)}%;background:${esc(x.away_color)}"></span><span style="width:${pct(home)}%;background:${esc(x.home_color)}"></span></div>
       <div class="sides"><div><b>${esc(x.away_abbr)}${x.away_score != null ? ` ${x.away_score}` : ""}</b> <em>${pct(away)}%</em><br>${who(away)}</div><div><b>${esc(x.home_abbr)}${x.home_score != null ? ` ${x.home_score}` : ""}</b> <em>${pct(home)}%</em><br>${who(home)}</div></div></article>`;
@@ -316,6 +317,7 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
     <form method="post" action="/g/${esc(g.slug)}/new-invite" class="inline"><button class="btn ghost">Make a new link (old one stops working)</button></form></p>
     <form method="post" class="stack">
       <label>Group name<input name="name" value="${esc(g.name)}" maxlength="40"></label>
+      <label>Scoring<select name="scoring"><option value="confidence" ${g.scoring !== "simple" ? "selected" : ""}>Confidence points (rank your picks)</option><option value="simple" ${g.scoring === "simple" ? "selected" : ""}>1 point per correct pick (easy, good for kids)</option></select></label>
       <label>Prize (optional)<input name="prize" value="${esc(g.prize)}" maxlength="80" placeholder="Winner picks the restaurant"></label>
       <label>Inside jokes for the roaster (optional)<textarea name="roast_context" maxlength="1000" rows="4" placeholder="Uncle Ray picks Georgia no matter what. Sarah has never watched a game.">${esc(g.roast_context)}</textarea></label>
       <button class="btn">Save</button></form>
@@ -327,8 +329,9 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
 app.post("/g/:slug/settings", needUser, (req, res) => {
   const g = loadGroup(req, res); if (!g) return;
   if (!isCommish(req, g)) return res.redirect(`/g/${g.slug}`);
-  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_context=? WHERE id=?").run(
-    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), String(req.body.roast_context || "").slice(0, 1000), g.id);
+  const scoring = req.body.scoring === "simple" ? "simple" : "confidence";
+  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_context=?, scoring=? WHERE id=?").run(
+    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), String(req.body.roast_context || "").slice(0, 1000), scoring, g.id);
   res.redirect(`/g/${g.slug}/settings?msg=saved`);
 });
 
