@@ -265,6 +265,9 @@ const apiWrap = (fn) => (req, res) => {
 app.post("/api/pick", apiGuard, apiWrap((req) => setWinner(req.user.id, String(req.body.gameId), String(req.body.teamId))));
 app.post("/api/confidence", apiGuard, apiWrap((req) => setConfidence(req.user.id, String(req.body.gameId), req.body.value)));
 app.post("/api/roast-me", apiGuard, async (req, res) => {
+  // Cap re-roasts so one bored player can't run up the API bill: 5 cards a day per person.
+  const today = db.prepare("SELECT COUNT(*) n FROM pick_roasts WHERE user_id=? AND created_at > ?").get(req.user.id, Date.now() - 24 * 3600e3).n;
+  if (today >= 5 && !req.user.is_admin) return res.status(429).json({ error: "That's 5 roasts today. The roaster needs a break. Try again tomorrow." });
   try {
     const card = await roastPicks(req.user.id, { force: true });
     if (!card) return res.status(400).json({ error: "Make at least 3 picks first" });
