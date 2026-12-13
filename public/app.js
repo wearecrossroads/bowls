@@ -125,3 +125,11 @@ document.querySelectorAll("[data-roastme]").forEach((b) => b.addEventListener("c
   try { const d = await post("/api/roast-me", {}); out.innerHTML = d.html; }
   catch (err) { out.textContent = err.message; }
 }));
+
+// Picks page: jump past locked games to the next one that still needs a pick (or the next open one).
+(() => {
+  if (!document.querySelector(".pickspage") || location.hash) return;
+  const open = [...document.querySelectorAll(".game:not(.locked)")];
+  const target = open.find((c) => !c.classList.contains("picked")) || open[0];
+  if (target && document.querySelector(".game.locked")) target.closest(".day")?.scrollIntoView({ block: "start" });
+})();

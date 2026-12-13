@@ -264,3 +264,6 @@ input:focus,select:focus,textarea:focus{outline:none;box-shadow:3px 3px 0 var(--
 @media (max-width:420px){h1{font-size:44px}.slab .abbr{font-size:27px}.slab .logo{width:40px;height:40px}.stamp{right:54px;font-size:15px}.conf button{width:40px}}
 input[type=checkbox]{width:22px;height:22px;padding:0;accent-color:var(--green);flex:none}
 .stack label:has(input[type=checkbox]){flex-direction:row;align-items:center;gap:10px}
+/* Picks page: on phones, games come first; the roast card and tiebreaker drop below them. */
+.pickspage{display:flex;flex-direction:column}
+@media (max-width:759px){.pickspage>.extras{order:5;margin-top:24px}}

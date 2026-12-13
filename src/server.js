@@ -6,7 +6,7 @@ import * as auth from "./auth.js";
 import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId, simpleOnly, groupScoring } from "./picks.js";
 import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
-import { roastGroup, latestRoasts, roastsEnabled, schedulePickRoast, latestPickRoast, roastPicks, pickSlate } from "./roast.js";
+import { roastGroup, latestRoasts, roastsEnabled, schedulePickRoast, catchUpPickRoasts, latestPickRoast, roastPicks, pickSlate } from "./roast.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -214,13 +214,13 @@ app.get("/picks", needUser, (req, res) => {
   for (const g of games) { const d = dayOf(g); if (days.at(-1)?.d !== d) days.push({ d, games: [] }); days.at(-1).games.push(g); }
   const items = days.map(({ d, games: dg }) => `<section class="day"><h3><span>${esc(d.replace(",", "").replace(/(\w+) (\w+) (\d+)/, "$1, $2. $3"))}</span>${dg.some((x) => x.is_cfp) ? `<b class="pill">Playoff</b>` : `<small>${dg.length} game${dg.length > 1 ? "s" : ""}</small>`}</h3>
     <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple, !!req.user.parent_id)).join("")}</div></section>`).join("");
-  page(res, { title: "My Picks", user: req.user, wide: true, body: `${backBar(req)}
+  page(res, { title: "My Picks", user: req.user, wide: true, body: `<div class="pickspage">${backBar(req)}
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
       <button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy link</button></div>
       ${simple ? `<p class="muted">How it works: tap the team you think will win each game. Every right pick is 1 point.</p>` : `<p class="muted">How it works: pick a winner in every game, then rank them. Your surest pick gets ${n} points, your coin flip gets 1. In a hurry? Tap <b>Auto-pick favorites</b> below, then change the ones your gut disagrees with.</p>`}</section>` : ""}
-    ${(() => {
+    <div class="extras">${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
       if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span>${req.user.parent_id ? "" : `<button type="button" class="linkish" data-roastme>Re-roast</button>`}</div><div id="myroast">${identityCard(req.user.name, pr, { simple })}</div></section>`;
@@ -228,13 +228,13 @@ app.get("/picks", needUser, (req, res) => {
       return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 && !req.user.parent_id ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
     ${req.user.parent_id ? "" : `<section class="tb"><label for="tiebreaker"><b>Tiebreaker</b>Total points in the ${title ? esc(title.name) : "title game"}</label>
-        <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>`}
+        <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>`}</div>
     ${simple ? `<p class="howto big">Tap the team you think will win. Every right pick is 1 point!</p>` : `<section class="quick">
       <button class="btn big" data-autorank="1">${ICON.bolt}Auto-pick favorites</button>
       <a class="btn ghost" href="/picks/rank">Drag to rank</a>
     </section>
     <p class="muted howto">Tap a team to pick it. The yellow number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>`}
-    ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}` });
+    ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}</div>` });
 });
 
 app.get("/picks/rank", needUser, (req, res) => {
@@ -454,12 +454,17 @@ export async function runSync() {
     const finals = poolGames().filter((g) => g.status === "post" && g.winner_id).map((g) => g.id);
     const seen = new Set(JSON.parse(kv.get("roasted_finals") || "[]"));
     const fresh = finals.filter((id) => !seen.has(id));
-    if (fresh.length) {
-      for (const group of db.prepare("SELECT * FROM groups_").all()) {
-        await roastGroup(group, fresh).catch((e) => console.error("roast failed", group.slug, e.message));
-      }
-      kv.set("roasted_finals", JSON.stringify(finals));
+    // Each group keeps a to-do list of finals it hasn't been roasted about, so a failed roast retries next sync.
+    for (const group of db.prepare("SELECT * FROM groups_").all()) {
+      const key = `roast_todo:${group.id}`;
+      const todo = [...new Set([...JSON.parse(kv.get(key) || "[]"), ...fresh])].filter((id) => finals.includes(id));
+      if (!todo.length) continue;
+      kv.set(key, JSON.stringify(todo));
+      try { await roastGroup(group, todo); kv.set(key, "[]"); }
+      catch (e) { console.error("roast failed, will retry", group.slug, e.message); }
     }
+    if (fresh.length) kv.set("roasted_finals", JSON.stringify(finals));
+    catchUpPickRoasts();
     console.log(`sync ok: ${n} games, ${fresh.length} new finals`);
   } catch (e) {
     console.error("sync failed", e.message);

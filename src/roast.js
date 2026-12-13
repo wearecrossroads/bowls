@@ -26,7 +26,7 @@ Scoring: straight-up picks, each pick carries a unique confidence value; a corre
 Rules you always follow:
 - Roast the picks, the confidence choices, the standings and the bad luck. Never roast appearance, identity, family situations, health, money, religion or anything outside football.
 - No profanity, slurs or sexual content.
-- Use real football flavor: bowl names, upsets, blown leads, "had them at 38 confidence and they lost by 30".
+- Use real football flavor: bowl names, upsets, blown leads, "rode them all the way and they lost by 30".
 - Be specific to the data given. Never invent results or picks.
 - Keep each roast short and punchy. No hashtags, no emoji spam (one emoji max per roast).
 - Don't use em dashes.
@@ -207,6 +207,20 @@ export async function roastPicks(userId, { force = false, dryRun = false, asSimp
   if (dryRun) return card;
   db.prepare("INSERT INTO pick_roasts(user_id,text,picks_hash,created_at,card) VALUES (?,?,?,?,?)").run(userId, card.roast, hash, Date.now(), JSON.stringify(card));
   return card;
+}
+
+// After a restart or a failed call: anyone who changed picks since their last card gets roasted.
+// Pick timers live in memory, so a deploy right after someone finishes would otherwise skip them.
+export function catchUpPickRoasts() {
+  if (!client) return;
+  const rows = db.prepare(`SELECT p.user_id, MAX(p.updated_at) last_pick, (SELECT MAX(created_at) FROM pick_roasts r WHERE r.user_id=p.user_id) last_card
+    FROM picks p GROUP BY p.user_id`).all();
+  for (const r of rows) {
+    if (pending.has(r.user_id)) continue;
+    if (r.last_card && r.last_card >= r.last_pick) continue;
+    if (Date.now() - r.last_pick < 90e3) continue; // still tapping; the normal timer handles it
+    schedulePickRoast(r.user_id);
+  }
 }
 
 // Called after every pick change. Waits until they stop tapping for a bit.
