@@ -232,7 +232,18 @@ export async function roastPicks(userId, { force = false, dryRun = false, asSimp
     return { conf: p.confidence, underdog: sp ? sp.favId !== p.team_id : null, margin: sp ? (sp.favId === p.team_id ? sp.pts : -sp.pts) : null };
   }), simpleUserFlag);
   const prompt = pickRoastPrompt(user.name, lines, stats, upsets, picked.length, { simple: simpleUserFlag, familyOnly, familyAlso, plain, context });
-  const res = await callClaude(prompt, pickSchema({ plain, family: familyAlso }), familyOnly ? FAMILY_SYSTEM : SYSTEM);
+  // Family cards get a code-side check too: the model sometimes slips a betting word into a title.
+  const BANNED = /\b(gambl\w*|bet|bets|betting|odds|oddsmakers?|vegas|spreads?|wager\w*|bookies?|chalk)\b/i;
+  const familyText = (c) => familyOnly ? [c.title, c.roast, c.signature_pick, c.if_this_hits] : familyAlso ? [c.title, c.signature_pick, c.if_this_hits, c.roast_family] : [];
+  let res = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const note = attempt ? `\n\nYour last card used a banned word (${familyText(res.parsed_output).join(" ").match(BANNED)?.[0]}). Write it again with no betting or gambling words at all, and no "chalk".` : "";
+    const r = await callClaude(prompt + note, pickSchema({ plain, family: familyAlso }), familyOnly ? FAMILY_SYSTEM : SYSTEM);
+    if (!r) break;
+    res = r;
+    if (!familyText(r.parsed_output).some((t) => BANNED.test((t || "").replace(/Las Vegas Bowl/gi, "")))) break;
+    if (attempt === 2) console.warn("family card still has a banned word after retries", userId);
+  }
   if (!res) return null;
   const card = { ...res.parsed_output, simple_only: simpleUserFlag, family_only: familyOnly, boldness: stats.boldness, discipline: stats.discipline, style: stats.style };
   if (dryRun) return card;
