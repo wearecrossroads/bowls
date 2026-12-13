@@ -86,6 +86,15 @@ function fromAddress() {
 // Peek without using it up, so email link scanners can't burn the link.
 export const magicLinkValid = (t) => !!db.prepare("SELECT 1 FROM magic_links WHERE token=? AND expires_at>?").get(t, Date.now());
 
+export async function sendEmail(to, subject, text) {
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ from: fromAddress(), to: [to], subject, text }),
+  });
+  if (!res.ok) throw new Error(`email failed: ${res.status}`);
+}
+
 export async function sendMagicLink(user) {
   const link = createMagicLink(user.id);
   if (!emailEnabled()) return false;

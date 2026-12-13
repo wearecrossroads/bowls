@@ -6,6 +6,7 @@ import * as auth from "./auth.js";
 import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId, simpleOnly, groupScoring } from "./picks.js";
 import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
+import { buildReminders, maybeSendReminders, remindersOn } from "./remind.js";
 import { roastGroup, latestRoasts, roastsEnabled, schedulePickRoast, catchUpPickRoasts, latestPickRoast, roastPicks, pickSlate } from "./roast.js";
 
 const app = express();
@@ -163,6 +164,7 @@ app.get("/me", needUser, (req, res) => {
   ${req.user.parent_id ? "" : `<p>Your personal login link. Save it or text it to yourself to sign in on another device. Don't share it.</p>
   <p><button class="btn ghost" data-copy="${esc(auth.loginLink(req.user))}">Copy my login link</button></p>`}
   <form method="post" action="/me/name" class="inline"><input name="name" value="${esc(req.user.name)}" maxlength="40"><button class="btn ghost">Rename</button></form>
+  ${req.user.parent_id ? "" : `<form method="post" action="/me/remind" class="inline"><label><input type="checkbox" name="on" value="1" ${req.user.remind_off ? "" : "checked"} onchange="this.form.submit()"> Email me the night before games I haven't picked</label></form>`}
   ${req.user.parent_id ? "" : `<form method="post" action="/logout"><button class="btn ghost">Sign out</button></form>`}</section>
   ${req.user.parent_id ? "" : `<section class="panel" id="kids"><h2>Kids</h2>
   <p class="muted">Kids don't need an email. Add them here, then tap "Pick as" to hand them your phone, or copy their link to open on a tablet.</p>
@@ -194,6 +196,10 @@ app.post("/kids/:id/remove", needUser, (req, res) => {
   const kid = ownsKid(req, req.params.id);
   if (kid && req.body.confirm === "yes") db.prepare("DELETE FROM users WHERE id=?").run(kid.id);
   res.redirect("/me#kids");
+});
+app.post("/me/remind", needUser, (req, res) => {
+  db.prepare("UPDATE users SET remind_off=? WHERE id=?").run(req.body.on === "1" ? 0 : 1, req.user.id);
+  res.redirect("/me?msg=saved");
 });
 app.post("/me/name", needUser, (req, res) => {
   const n = String(req.body.name || "").trim().slice(0, 40);
@@ -417,6 +423,10 @@ app.get("/admin", needUser, (req, res) => {
   page(res, { title: "Admin", user: req.user, body: `<h1>Admin</h1>
     <section class="panel"><p>Last ESPN sync: <b>${esc(kv.get("last_sync") || "never")}</b> · ${users} players · roasts ${roastsEnabled() ? "on" : "off (no API key)"}</p>
     <form method="post" action="/admin/sync"><button class="btn">Sync with ESPN now</button></form></section>
+    <section class="panel"><h2>Night-before reminder emails</h2>
+      <p>${remindersOn() ? "<b>On.</b> Goes out around 7 PM Eastern to anyone with unpicked games before tomorrow night." : "<b>Off.</b> Nothing is sent until you turn it on."}</p>
+      <form method="post" action="/admin/reminders"><button class="btn ghost" name="on" value="${remindersOn() ? "0" : "1"}">${remindersOn() ? "Turn off" : "Turn on"}</button></form>
+      <p><a href="/admin/reminders/preview">Preview what would go out right now</a></p></section>
     <h2>Games in the pool</h2><p class="muted">Drop a cancelled or postponed game. Dropping deletes everyone's pick on it.</p>
     <table class="board"><tbody>${games.map((g) => `<tr class="${g.excluded ? "busted" : ""}"><td><time data-ts="${g.kickoff}"></time></td>
       <td><b>${esc(g.name)}</b><br><small>${esc(g.away_abbr)} vs ${esc(g.home_abbr)} · ${esc(g.status_detail || g.status)}</small></td>
@@ -430,6 +440,19 @@ app.post("/admin/games/:id/:action", needUser, (req, res) => {
     if (ex) db.prepare("DELETE FROM picks WHERE game_id=?").run(req.params.id);
   })();
   res.redirect("/admin?msg=excluded");
+});
+app.post("/admin/reminders", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.sendStatus(403);
+  kv.set("reminders_on", req.body.on === "1" ? "1" : "0");
+  res.redirect("/admin?msg=saved");
+});
+app.get("/admin/reminders/preview", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.redirect("/");
+  // Preview "tonight at 7 PM" view: pretend it's now, or ?day=YYYY-MM-DD at 7 PM Eastern.
+  const at = req.query.day ? Date.parse(`${req.query.day}T19:00:00-05:00`) : Date.now();
+  const all = buildReminders(at);
+  page(res, { title: "Reminder preview", user: req.user, body: `<h1>Reminder preview</h1><p class="muted">${all.length} email${all.length === 1 ? "" : "s"} would go out${req.query.day ? ` on ${esc(req.query.day)} at 7 PM` : " right now"}. Login links are hidden here.</p>
+    ${all.map((m) => `<section class="panel"><p><b>To:</b> ${esc(m.user.name)}<br><b>Subject:</b> ${esc(m.subject)}</p><pre style="white-space:pre-wrap">${esc(m.text.replace(/\/k\/[\w-]+/g, "/k/•••"))}</pre></section>`).join("")}` });
 });
 app.post("/admin/sync", needUser, async (req, res) => {
   if (!req.user.is_admin) return res.sendStatus(403);
@@ -465,6 +488,7 @@ export async function runSync() {
     }
     if (fresh.length) kv.set("roasted_finals", JSON.stringify(finals));
     catchUpPickRoasts();
+    await maybeSendReminders().catch((e) => console.error("reminders", e.message));
     console.log(`sync ok: ${n} games, ${fresh.length} new finals`);
   } catch (e) {
     console.error("sync failed", e.message);
