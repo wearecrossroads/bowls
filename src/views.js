@@ -102,7 +102,8 @@ export function identityCard(name, pr, { compact = false, simple = false, family
   let c = null;
   try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
   if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
-  const [color, label] = STYLE[c.style] || STYLE.balanced;
+  const [color, baseLabel] = STYLE[c.style] || STYLE.balanced;
+  const label = family || c.family_only ? ({ chalk: "Safe Picks", chaos: "Upset Hunter" }[c.style] || baseLabel) : baseLabel;
   const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
   const roast = family && c.roast_family ? c.roast_family : simple && c.roast_plain ? c.roast_plain : c.roast;
   const isSealed = !!(sealed?.(c.title) || sealed?.(roast));
