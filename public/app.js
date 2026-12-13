@@ -133,3 +133,54 @@ document.querySelectorAll("[data-roastme]").forEach((b) => b.addEventListener("c
   const target = open.find((c) => !c.classList.contains("picked")) || open[0];
   if (target && document.querySelector(".game.locked")) target.closest(".day")?.scrollIntoView({ block: "start" });
 })();
+
+// Share a scouting report as an image (for group texts). Drawn on a canvas so it works without any server work.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-share]");
+  if (!b) return;
+  const d = b.dataset, W = 1080, H = 1350, P = 72;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const x = cv.getContext("2d");
+  await document.fonts.ready;
+  const wrap = (text, font, maxW, lh, y0, maxLines = 99) => {
+    x.font = font; const words = text.split(/\s+/); let line = "", y = y0, n = 0;
+    for (const w of words) {
+      const t = line ? line + " " + w : w;
+      if (x.measureText(t).width > maxW && line) { x.fillText(line, P, y); y += lh; line = w; if (++n >= maxLines - 1) break; } else line = t;
+    }
+    if (line) { x.fillText(line, P, y); y += lh; }
+    return y;
+  };
+  x.fillStyle = "#F1EADB"; x.fillRect(0, 0, W, H);
+  x.fillStyle = "#FBF7EE"; x.strokeStyle = "#17150F"; x.lineWidth = 6;
+  x.fillRect(40, 40, W - 80, H - 80); x.strokeRect(40, 40, W - 80, H - 80);
+  x.fillStyle = d.color; x.fillRect(43, 43, W - 86, 110);
+  x.fillStyle = "#fff"; x.font = "600 30px 'IBM Plex Mono', monospace";
+  x.fillText(`SCOUTING REPORT · ${d.name.toUpperCase()}`, P, 112);
+  x.font = "900 34px 'Big Shoulders Display', sans-serif";
+  const lw = x.measureText(d.label.toUpperCase()).width + 30;
+  x.fillStyle = "#FBF7EE"; x.fillRect(W - P - lw, 72, lw, 54); x.strokeRect(W - P - lw, 72, lw, 54);
+  x.fillStyle = "#17150F"; x.fillText(d.label.toUpperCase(), W - P - lw + 15, 112);
+  x.fillStyle = "#17150F";
+  let y = wrap(d.title.toUpperCase(), "900 110px 'Big Shoulders Display', sans-serif", W - 2 * P, 104, 300, 3);
+  x.fillStyle = d.color; x.fillRect(P, y - 50, 140, 10);
+  x.fillStyle = "#17150F";
+  y = wrap(d.roast, "italic 500 48px 'Source Serif 4', Georgia, serif", W - 2 * P, 66, y + 40, 9);
+  for (const [lbl, val] of [["SIGNATURE PICK", d.sig], ["IF THIS HITS", d.if]]) {
+    if (!val || y > H - 300) continue;
+    x.fillStyle = "#5E574A"; x.font = "600 26px 'IBM Plex Mono', monospace"; x.fillText(lbl, P, y + 30);
+    x.fillStyle = "#17150F"; y = wrap(val, "600 38px 'Barlow', sans-serif", W - 2 * P, 48, y + 80, 2);
+  }
+  x.fillStyle = "#17150F"; x.fillRect(43, H - 150, W - 86, 107);
+  x.fillStyle = "#FFD43B"; x.font = "900 54px 'Big Shoulders Display', sans-serif"; x.fillText("BOWL MADNESS", P, H - 78);
+  x.fillStyle = "#FBF7EE"; x.font = "600 26px 'IBM Plex Mono', monospace";
+  const url = location.host; x.fillText(url, W - P - x.measureText(url).width, H - 84);
+  const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+  const file = new File([blob], `${d.name.replace(/\W+/g, "-").toLowerCase()}-scouting-report.png`, { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: `${d.name}: ${d.title}` }); } catch {}
+  } else {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+});

@@ -104,12 +104,18 @@ export function identityCard(name, pr, { compact = false, simple = false, sealed
   if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
   const [color, label] = STYLE[c.style] || STYLE.balanced;
   const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
+  const roast = simple && c.roast_plain ? c.roast_plain : c.roast;
+  const isSealed = !!(sealed?.(c.title) || sealed?.(roast));
+  const title = sealed?.(c.title) ? "Sealed until kickoff" : c.title;
+  // Data for the share image (drawn in the browser). Sealed cards can't be shared until they open.
+  const share = isSealed ? "" : `<button type="button" class="idshare" data-share data-name="${esc(name)}" data-title="${esc(title)}" data-roast="${esc(roast)}" data-label="${esc(label)}" data-color="${color}" data-sig="${sealed?.(c.signature_pick) ? "" : esc(c.signature_pick || "")}" data-if="${sealed?.(c.if_this_hits) ? "" : esc(c.if_this_hits || "")}">Share</button>`;
   return `<article class="idcard ${compact ? "compact" : ""}" style="--sc:${color}">
     <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
-    <h3 class="idtitle">${esc(sealed?.(c.title) ? "Sealed until kickoff" : c.title)}</h3>
-    <p class="idroast">${(() => { const r = simple && c.roast_plain ? c.roast_plain : c.roast; return sealed?.(r) ? `<i>This report names games that haven't kicked off yet. It opens once they do.</i>` : esc(r); })()}</p>
+    <h3 class="idtitle">${esc(title)}</h3>
+    <p class="idroast">${sealed?.(roast) ? `<i>This report names games that haven't kicked off yet. It opens once they do.</i>` : esc(roast)}</p>
     ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || c.simple_only ? "PICKS LIKE THE EXPERTS" : "DISCIPLINE")}</div>
     <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
     <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}
+    ${share}
   </article>`;
 }

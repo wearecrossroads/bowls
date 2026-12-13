@@ -267,3 +267,5 @@ input[type=checkbox]{width:22px;height:22px;padding:0;accent-color:var(--green);
 /* Picks page: on phones, games come first; the roast card and tiebreaker drop below them. */
 .pickspage{display:flex;flex-direction:column}
 @media (max-width:759px){.pickspage>.extras{order:5;margin-top:24px}}
+.idshare{display:block;margin:10px 14px 0 auto;font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.06em;background:none;border:1.5px solid var(--ink);border-radius:3px;padding:5px 10px;color:var(--ink);cursor:pointer}
+.idshare:hover{background:var(--marker)}
