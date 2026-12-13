@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { db } from "./db.js";
-import { leaderboard, poolGames, userPicks, isLocked, parseSpread } from "./picks.js";
+import { leaderboard, poolGames, userPicks, isLocked, parseSpread, favoriteId } from "./picks.js";
 
 const MODEL = process.env.ROAST_MODEL || "claude-opus-5-5";
 const client = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
@@ -45,7 +45,7 @@ function describe(groupId, newlyFinal) {
   lines.push("Newly finished games:");
   for (const g of finals) {
     const w = g.winner_id === g.home_id ? g.home_name : g.away_name;
-    lines.push(`- ${g.name}: ${g.away_name} ${g.away_score}, ${g.home_name} ${g.home_score}. Winner: ${w}. Line was ${g.spread || "n/a"}.`);
+    lines.push(`- ${g.name}: ${g.away_name} ${g.away_score}, ${g.home_name} ${g.home_score}. Winner: ${w}.${simpleGroup ? (favoriteId(g) ? ` Experts favored ${favoriteId(g) === g.home_id ? g.home_name : g.away_name}.` : "") : ` Line was ${g.spread || "n/a"}.`}`);
   }
   lines.push("", `Standings (out of ${games.length} games):`);
   for (const r of board) {
@@ -86,7 +86,7 @@ export async function roastGroup(group, newlyFinal) {
   if (members.length < 1) return null;
 
   const prompt = `League: ${group.name}
-Scoring in this league: ${group.scoring === "simple" ? "1 point per correct pick. Confidence numbers do not count here, so never mention them. Some players are kids. Don't go soft: same trash talk, roast their picks for real, the way a fun uncle would. Just keep it about the picks, never about them being little, and nothing that would actually sting." : "confidence points"}
+Scoring in this league: ${group.scoring === "simple" ? "1 point per correct pick. Confidence numbers do not count here, so never mention them. Never mention Vegas, betting, lines, spreads or odds; say 'the experts' instead. Some players are kids. Don't go soft: same trash talk, roast their picks for real, the way a fun uncle would. Just keep it about the picks, never about them being little, and nothing that would actually sting." : "confidence points"}
 Tone: ${LEVELS.medium}
 ${group.roast_context ? `<group_context>${group.roast_context}</group_context>\n` : ""}
 ${describe(group.id, newlyFinal)}
@@ -117,7 +117,7 @@ export const latestRoasts = (groupId) => {
 const PickRoastSchema = z.object({
   title: z.string().describe('2 to 4 word identity title that fits the style and meters you were given, like "The Chalk Commander", "Chaos Agent", "Vegas Truther", "Upset Whisperer". Never use the word bracket.'),
   roast: z.string().describe("The roast: one setup and one punchline, 2 sentences max, about 40 words. Name at most two picks. At most one number."),
-  roast_plain: z.string().describe("The same joke rewritten for a 1-point-per-win league where confidence numbers don't exist: no confidence numbers or confidence talk at all. Same length and punch."),
+  roast_plain: z.string().describe("The same joke rewritten for a 1-point-per-win league with kids in it: no confidence numbers or confidence talk, and no Vegas, betting, lines, spreads or odds (say 'the experts'). Same length and punch."),
   signature_pick: z.string().describe("The single most defining pick, 8 words or fewer, team over team only, no numbers. e.g. Buffalo over North Texas"),
   if_this_hits: z.string().describe("One short line written as the dream headline if it comes true. Must be about a pick the roast did NOT mention."),
 });
@@ -156,10 +156,10 @@ This is college football bowl season. Never say bracket, seed, Final Four, or ot
 Already decided from their picks (your title and roast must agree with these):
 - Style: ${stats.style} (${styleWords}); ${upsets} underdog picks out of ${total}
 - Boldness ${stats.boldness}/5 (1 = all favorites, 5 = pure chaos)
-- Discipline ${stats.discipline}/5 (${simple ? "how often they side with Vegas" : "how closely their confidence order follows the Vegas lines"})
+- ${simple ? `Picks like the experts ${stats.discipline}/5 (how often they pick the team the experts favor)` : `Discipline ${stats.discipline}/5 (how closely their confidence order follows the Vegas lines)`}
 
 Pick the ONE funniest angle in this slate and build the joke around it. Options: loyalty to one team or conference, a wild upset call, playing it all chalk, ${simple ? "picking with their heart" : "a big confidence number on a coin flip or a tiny one on a sure thing"}. Don't list stats. Setup, then punchline.
-${simple ? "This player is only in 1-point-per-win leagues and may be a kid. Never mention confidence numbers anywhere on the card. Don't go soft: same trash talk, roast their picks for real, the way a fun uncle would. Just keep it about the picks, never about them being little, and nothing that would actually sting." : "This player is in a confidence-points league, so the main roast can use their confidence choices. Their card also shows in 1-point-per-win leagues, which is what roast_plain is for."}
+${simple ? "This player is only in 1-point-per-win leagues and may be a kid. Never mention confidence numbers, Vegas, betting, lines, spreads or odds anywhere on the card; say 'the experts' instead. Don't reuse the example roasts' Vegas joke. Don't go soft: same trash talk, roast their picks for real, the way a fun uncle would. Just keep it about the picks, never about them being little, and nothing that would actually sting." : "This player is in a confidence-points league, so the main roast can use their confidence choices. Their card also shows in 1-point-per-win leagues, which is what roast_plain is for."}
 ${EXAMPLES}
 
 Their picks${simple ? "" : ", most confident first"}:
@@ -190,7 +190,9 @@ export async function roastPicks(userId, { force = false, dryRun = false, asSimp
     const team = p.team_id === g.home_id ? g.home_name : g.away_name;
     const opp = p.team_id === g.home_id ? g.away_name : g.home_name;
     const s = parseSpread(g);
-    const vegas = !s ? "no line" : s.favId === p.team_id ? `Vegas favorite by ${s.pts}` : `UNDERDOG, Vegas has ${opp} by ${s.pts}`;
+    const vegas = simpleUserFlag
+      ? (!s ? "no favorite" : s.favId === p.team_id ? "the experts' favorite" : `UNDERDOG, experts favor ${opp}`)
+      : (!s ? "no line" : s.favId === p.team_id ? `Vegas favorite by ${s.pts}` : `UNDERDOG, Vegas has ${opp} by ${s.pts}`);
     return simpleUserFlag ? `- ${team} over ${opp} (${g.name}; ${vegas})` : `- ${p.confidence} pts: ${team} over ${opp} (${g.name}; ${vegas})`;
   });
   const upsets = picked.filter((g) => { const sp = parseSpread(g); return sp && sp.favId !== picks[g.id].team_id; }).length;

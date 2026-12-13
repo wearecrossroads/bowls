@@ -108,7 +108,7 @@ export function identityCard(name, pr, { compact = false, simple = false, sealed
     <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
     <h3 class="idtitle">${esc(sealed?.(c.title) ? "Sealed until kickoff" : c.title)}</h3>
     <p class="idroast">${(() => { const r = simple && c.roast_plain ? c.roast_plain : c.roast; return sealed?.(r) ? `<i>This report names games that haven't kicked off yet. It opens once they do.</i>` : esc(r); })()}</p>
-    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || c.simple_only ? "SIDES WITH VEGAS" : "DISCIPLINE")}</div>
+    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || c.simple_only ? "PICKS LIKE THE EXPERTS" : "DISCIPLINE")}</div>
     <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
     <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}
   </article>`;
