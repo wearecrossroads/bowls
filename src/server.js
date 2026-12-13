@@ -132,7 +132,12 @@ app.post("/login", async (req, res) => {
   page(res, { title: "Check your email", body: `<section class="panel"><h1>Check your email</h1><p>If that address is in a group, a sign-in link is on its way.</p></section>` });
 });
 
+// GET only shows a button. Work email scanners open links automatically; only a real tap (POST) signs in.
 app.get("/auth/:t", (req, res) => {
+  if (!auth.magicLinkValid(req.params.t)) return page(res, { title: "Expired", body: `<p>That link expired. <a href="/login">Get a new one</a>.</p>` }, 400);
+  page(res, { title: "Sign in", body: `<section class="panel"><h1>Almost in</h1><form method="post"><button class="btn big">Sign me in</button></form></section>` });
+});
+app.post("/auth/:t", (req, res) => {
   const uid = auth.consumeMagicLink(req.params.t);
   if (!uid) return page(res, { title: "Expired", body: `<p>That link expired. <a href="/login">Get a new one</a>.</p>` }, 400);
   auth.startSession(res, uid);
@@ -208,7 +213,7 @@ app.get("/picks", needUser, (req, res) => {
   const days = [];
   for (const g of games) { const d = dayOf(g); if (days.at(-1)?.d !== d) days.push({ d, games: [] }); days.at(-1).games.push(g); }
   const items = days.map(({ d, games: dg }) => `<section class="day"><h3><span>${esc(d.replace(",", "").replace(/(\w+) (\w+) (\d+)/, "$1, $2. $3"))}</span>${dg.some((x) => x.is_cfp) ? `<b class="pill">Playoff</b>` : `<small>${dg.length} game${dg.length > 1 ? "s" : ""}</small>`}</h3>
-    <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple)).join("")}</div></section>`).join("");
+    <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple, !!req.user.parent_id)).join("")}</div></section>`).join("");
   page(res, { title: "My Picks", user: req.user, wide: true, body: `${backBar(req)}
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
@@ -218,12 +223,12 @@ app.get("/picks", needUser, (req, res) => {
     ${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
-      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span><button type="button" class="linkish" data-roastme>Re-roast</button></div><div id="myroast">${identityCard(req.user.name, pr, { simple })}</div></section>`;
+      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span>${req.user.parent_id ? "" : `<button type="button" class="linkish" data-roastme>Re-roast</button>`}</div><div id="myroast">${identityCard(req.user.name, pr, { simple })}</div></section>`;
       if (!roastsEnabled()) return "";
-      return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
+      return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 && !req.user.parent_id ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
-    <section class="tb"><label for="tiebreaker"><b>Tiebreaker</b>Total points in the ${title ? esc(title.name) : "title game"}</label>
-        <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>
+    ${req.user.parent_id ? "" : `<section class="tb"><label for="tiebreaker"><b>Tiebreaker</b>Total points in the ${title ? esc(title.name) : "title game"}</label>
+        <input id="tiebreaker" type="number" inputmode="numeric" min="0" max="200" placeholder="52" value="${req.user.tiebreaker ?? ""}" ${title && isLocked(title) ? "disabled" : ""}></section>`}
     ${simple ? `<p class="howto big">Tap the team you think will win. Every right pick is 1 point!</p>` : `<section class="quick">
       <button class="btn big" data-autorank="1">${ICON.bolt}Auto-pick favorites</button>
       <a class="btn ghost" href="/picks/rank">Drag to rank</a>
@@ -265,6 +270,7 @@ const apiWrap = (fn) => (req, res) => {
 app.post("/api/pick", apiGuard, apiWrap((req) => setWinner(req.user.id, String(req.body.gameId), String(req.body.teamId))));
 app.post("/api/confidence", apiGuard, apiWrap((req) => setConfidence(req.user.id, String(req.body.gameId), req.body.value)));
 app.post("/api/roast-me", apiGuard, async (req, res) => {
+  if (req.user.parent_id) return res.status(403).json({ error: "Ask a grown-up to re-roast." });
   // Cap re-roasts so one bored player can't run up the API bill: 5 cards a day per person.
   const today = db.prepare("SELECT COUNT(*) n FROM pick_roasts WHERE user_id=? AND created_at > ?").get(req.user.id, Date.now() - 24 * 3600e3).n;
   if (today >= 5 && !req.user.is_admin) return res.status(429).json({ error: "That's 5 roasts today. The roaster needs a break. Try again tomorrow." });
@@ -338,11 +344,15 @@ app.get("/g/:slug", needUser, (req, res) => {
     ${podium}
     <section class="lb"><div class="lbh"><span>#</span><span>PLAYER</span><span>PTS</span><span>MAX</span></div>${rows}</section>
     <p class="muted small">MAX is the most points someone can still reach. Faded rows can't catch the leader anymore.</p>
-    ${graveyard.length ? `<section class="grave"><div class="rhead">${ICON.tomb}<b>BUSTED BRACKET GRAVEYARD</b></div><p>Can't catch the leader anymore: ${graveyard.map((r) => `<b>${esc(r.name)}</b>`).join(", ")}. Rest in peace, sweet confidence points.</p></section>` : ""}
+    ${graveyard.length ? `<section class="grave"><div class="rhead">${ICON.tomb}<b>THE GRAVEYARD</b></div><p>Can't catch the leader anymore: ${graveyard.map((r) => `<b>${esc(r.name)}</b>`).join(", ")}. Rest in peace${g.scoring === "simple" ? "" : ", sweet confidence points"}.</p></section>` : ""}
     ${(() => {
       if (!games.some((x) => isLocked(x))) return "";
       const cards = board.map((r) => ({ r, pr: latestPickRoast(r.id) })).filter((x) => x.pr?.card);
-      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple" })).join("")}</div>` : "";
+      // A card can name games that haven't kicked off. Hide any part that mentions a team still open.
+      const openNames = games.filter((x) => !isLocked(x)).flatMap((x) => [x.home_name, x.away_name])
+        .filter((nm) => nm && nm.length > 2).flatMap((nm) => (/ St$/.test(nm) ? [nm, nm.replace(/ St$/, " State")] : [nm]));
+      const leaks = (t) => openNames.some((nm) => new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t || ""));
+      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple", sealed: x.r.id !== req.user.id ? leaks : null })).join("")}</div>` : "";
     })()}
     ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
 });

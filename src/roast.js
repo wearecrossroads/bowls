@@ -86,7 +86,7 @@ export async function roastGroup(group, newlyFinal) {
   if (members.length < 1) return null;
 
   const prompt = `League: ${group.name}
-Scoring in this league: ${group.scoring === "simple" ? "1 point per correct pick. Confidence numbers do not count here, so never mention them. Some players are young kids: keep it extra friendly." : "confidence points"}
+Scoring in this league: ${group.scoring === "simple" ? "1 point per correct pick. Confidence numbers do not count here, so never mention them. Some players are kids. Don't go soft: same trash talk, roast their picks for real, the way a fun uncle would. Just keep it about the picks, never about them being little, and nothing that would actually sting." : "confidence points"}
 Tone: ${LEVELS.medium}
 ${group.roast_context ? `<group_context>${group.roast_context}</group_context>\n` : ""}
 ${describe(group.id, newlyFinal)}
@@ -159,7 +159,7 @@ Already decided from their picks (your title and roast must agree with these):
 - Discipline ${stats.discipline}/5 (${simple ? "how often they side with Vegas" : "how closely their confidence order follows the Vegas lines"})
 
 Pick the ONE funniest angle in this slate and build the joke around it. Options: loyalty to one team or conference, a wild upset call, playing it all chalk, ${simple ? "picking with their heart" : "a big confidence number on a coin flip or a tiny one on a sure thing"}. Don't list stats. Setup, then punchline.
-${simple ? "This player is only in 1-point-per-win leagues and may be a young kid: keep it extra friendly and never mention confidence numbers anywhere on the card." : "This player is in a confidence-points league, so the main roast can use their confidence choices. Their card also shows in 1-point-per-win leagues, which is what roast_plain is for."}
+${simple ? "This player is only in 1-point-per-win leagues and may be a kid. Never mention confidence numbers anywhere on the card. Don't go soft: same trash talk, roast their picks for real, the way a fun uncle would. Just keep it about the picks, never about them being little, and nothing that would actually sting." : "This player is in a confidence-points league, so the main roast can use their confidence choices. Their card also shows in 1-point-per-win leagues, which is what roast_plain is for."}
 ${EXAMPLES}
 
 Their picks${simple ? "" : ", most confident first"}:

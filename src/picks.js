@@ -18,7 +18,23 @@ function loadGame(gameId) {
   return g;
 }
 
-// Pick a winner. A new pick gets the lowest confidence value still free.
+// Playoff games without both teams can't be picked yet. Save confidence values for them,
+// spread across the range, so a later title pick isn't stuck with whatever single digits are left.
+export function reservedValues(heldValues, excludeGameId = null) {
+  const n = poolSize();
+  const k = poolGames().filter((g) => !isLocked(g) && (!g.home_id || !g.away_id) && g.id !== excludeGameId).length;
+  const out = new Set();
+  for (let i = 1; i <= k; i++) {
+    const target = Math.round((n * i) / (k + 1));
+    for (let d = 0; d < n; d++) {
+      const v = [target + d, target - d].find((x) => x >= 1 && x <= n && !heldValues.has(x) && !out.has(x));
+      if (v) { out.add(v); break; }
+    }
+  }
+  return out;
+}
+
+// Pick a winner. A new pick gets the lowest confidence value still free (skipping values saved for TBD playoff games).
 export const setWinner = db.transaction((userId, gameId, teamId) => {
   const g = loadGame(gameId);
   if (!teamId || (teamId !== g.home_id && teamId !== g.away_id)) throw new PickError("Pick one of the two teams");
@@ -29,8 +45,10 @@ export const setWinner = db.transaction((userId, gameId, teamId) => {
   }
   const used = new Set(db.prepare("SELECT confidence FROM picks WHERE user_id=?").all(userId).map((r) => r.confidence));
   const n = poolSize();
+  const saved = reservedValues(used, gameId);
   let value = 1;
-  while (used.has(value) && value <= n) value++;
+  while ((used.has(value) || saved.has(value)) && value <= n) value++;
+  if (value > n) { value = 1; while (used.has(value) && value <= n) value++; }
   if (value > n) throw new PickError("No confidence points left");
   db.prepare("INSERT INTO picks(user_id,game_id,team_id,confidence,updated_at) VALUES (?,?,?,?,?)").run(userId, gameId, teamId, value, Date.now());
 });
@@ -142,8 +160,10 @@ function assignValues(userId, orderedGameIds) {
   const open = new Set(picks.filter((p) => !isLocked(p)).map((p) => p.game_id));
   const ids = orderedGameIds.filter((id) => open.has(id));
   for (const p of picks) if (open.has(p.game_id) && !ids.includes(p.game_id)) ids.push(p.game_id); // keep any not listed at the bottom
+  const saved = reservedValues(held);
   const values = [];
-  for (let v = n; v >= 1 && values.length < ids.length; v--) if (!held.has(v)) values.push(v);
+  for (let v = n; v >= 1 && values.length < ids.length; v--) if (!held.has(v) && !saved.has(v)) values.push(v);
+  for (let v = n; v >= 1 && values.length < ids.length; v--) if (!held.has(v) && !values.includes(v)) values.push(v);
   const now = Date.now();
   const tmp = db.prepare("UPDATE picks SET confidence=? WHERE user_id=? AND game_id=?");
   ids.forEach((id, i) => tmp.run(-1 - i, userId, id));

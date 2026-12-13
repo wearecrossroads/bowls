@@ -70,7 +70,7 @@ function teamSlab(g, side, pick, locked, fav) {
 }
 
 const minus = (s) => String(s).replace(/-(?=\d)/, "\u2212");
-export function gameCard(g, pick, n, locked, fav, simple = false) {
+export function gameCard(g, pick, n, locked, fav, simple = false, kid = false) {
   const result = g.status === "post" && pick ? (pick.team_id === g.winner_id ? "right" : "wrong") : "";
   const opts = Array.from({ length: n }, (_, i) => n - i).map((v) => `<option value="${v}" ${pick?.confidence === v ? "selected" : ""}>${v}</option>`).join("");
   const when = g.status === "pre" ? `<time data-ts="${g.kickoff}"></time>` : g.status === "in" ? `<span class="live">${esc(g.status_detail || "Live")}</span>` : esc(g.status_detail);
@@ -82,7 +82,7 @@ export function gameCard(g, pick, n, locked, fav, simple = false) {
   } else if (tbd) {
     foot = `<span class="line gold">Opponent decided by an earlier playoff game</span>`;
   } else if (simple) {
-    foot = `<span class="line">${g.spread ? `Line ${esc(minus(g.spread))}` : ""}</span><span class="line ${pick ? "gold" : ""}">${pick ? "Picked ✓" : "Tap a team"}</span>`;
+    foot = `<span class="line">${g.spread && !kid ? `Line ${esc(minus(g.spread))}` : ""}</span><span class="line ${pick ? "gold" : ""}">${pick ? "Picked ✓" : "Tap a team"}</span>`;
   } else {
     foot = `<span class="line ${pick && fav && pick.team_id !== fav ? "hot" : ""}">${g.spread ? (pick && fav && pick.team_id !== fav ? `Vegas says ${esc(g.spread.replace(/\s*-/, " by "))}` : `Line ${esc(minus(g.spread))}`) : "No line yet"}</span>
       <span class="conf ${pick ? "" : "off"}"><span class="lbl">Conf.<br>pts</span><button type="button" data-step="-1" data-g="${esc(g.id)}" aria-label="Less confident" ${pick ? "" : "disabled"}>−</button>
@@ -98,7 +98,7 @@ export function gameCard(g, pick, n, locked, fav, simple = false) {
 
 const STYLE = { chalk: ["#2F62C9", "Chalk"], chaos: ["#D23A1E", "Chaos"], balanced: ["#1D7A43", "Balanced"], homer: ["#6E3BB5", "Homer"], cinderella: ["#C98A00", "Cinderella"] };
 // simple: shown where confidence doesn't count (a 1-point group, or a player only in those).
-export function identityCard(name, pr, { compact = false, simple = false } = {}) {
+export function identityCard(name, pr, { compact = false, simple = false, sealed = null } = {}) {
   let c = null;
   try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
   if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
@@ -106,8 +106,8 @@ export function identityCard(name, pr, { compact = false, simple = false } = {})
   const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
   return `<article class="idcard ${compact ? "compact" : ""}" style="--sc:${color}">
     <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
-    <h3 class="idtitle">${esc(c.title)}</h3>
-    <p class="idroast">${esc(simple && c.roast_plain ? c.roast_plain : c.roast)}</p>
+    <h3 class="idtitle">${esc(sealed?.(c.title) ? "Sealed until kickoff" : c.title)}</h3>
+    <p class="idroast">${(() => { const r = simple && c.roast_plain ? c.roast_plain : c.roast; return sealed?.(r) ? `<i>This report names games that haven't kicked off yet. It opens once they do.</i>` : esc(r); })()}</p>
     ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || c.simple_only ? "SIDES WITH VEGAS" : "DISCIPLINE")}</div>
     <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
     <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}

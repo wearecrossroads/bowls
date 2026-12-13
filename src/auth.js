@@ -76,6 +76,16 @@ export function consumeMagicLink(t) {
 
 export const emailEnabled = () => !!process.env.RESEND_API_KEY;
 
+// Reuses another app's sending address, but always shows our own name.
+function fromAddress() {
+  const raw = process.env.EMAIL_FROM || process.env.RESEND_FROM_EMAIL || "picks@example.com";
+  const addr = (/<([^>]+)>/.exec(raw)?.[1] || raw).trim();
+  return `Bowl Madness <${addr}>`;
+}
+
+// Peek without using it up, so email link scanners can't burn the link.
+export const magicLinkValid = (t) => !!db.prepare("SELECT 1 FROM magic_links WHERE token=? AND expires_at>?").get(t, Date.now());
+
 export async function sendMagicLink(user) {
   const link = createMagicLink(user.id);
   if (!emailEnabled()) return false;
@@ -83,10 +93,10 @@ export async function sendMagicLink(user) {
     method: "POST",
     headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({
-      from: process.env.EMAIL_FROM || process.env.RESEND_FROM_EMAIL || "Bowl Pick 'Em <picks@example.com>",
+      from: fromAddress(),
       to: [user.email],
-      subject: "Your Bowl Pick 'Em sign-in link",
-      text: `Hey ${user.name},\n\nTap to sign in: ${link}\n\nThis link works once and expires in 30 minutes.`,
+      subject: "Your Bowl Madness sign-in link",
+      text: `Hey ${user.name},\n\nTap to sign in to Bowl Madness: ${link}\n\nThis link works once and expires in 30 minutes.`,
     }),
   });
   if (!res.ok) throw new Error(`email failed: ${res.status}`);

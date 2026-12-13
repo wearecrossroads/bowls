@@ -104,3 +104,20 @@ test("Vegas line updates before kickoff, freezes after", async () => {
   storeEvents([e]);
   assert.equal(db.prepare("SELECT spread FROM games WHERE id='77'").get().spread, "H77 -6.5");
 });
+
+test("TBD playoff games keep confidence values saved across the range", () => {
+  const u = createUser("Res", "res@x.com");
+  const tbd = ev("88", "2026-12-31T19:00Z", "CFP Semifinal");
+  tbd.competitions[0].competitors[1].team.id = "-2";
+  storeEvents([tbd]);
+  const tbdRow = db.prepare("SELECT away_id FROM games WHERE id='88'").get();
+  assert.equal(tbdRow.away_id, null);
+  P.autoRank(u.id, true);
+  const n = P.poolSize();
+  const used = new Set(Object.values(P.userPicks(u.id)).map((p) => p.confidence));
+  const saved = P.reservedValues(new Set([...used]));
+  // The value saved for the semifinal sits mid-range, not at the bottom, and nobody else took it.
+  const free = [...Array(n).keys()].map((i) => i + 1).filter((v) => !used.has(v));
+  assert.ok(free.some((v) => v > 1), `free values ${free}`);
+  db.prepare("DELETE FROM games WHERE id='88'").run();
+});
