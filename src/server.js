@@ -330,8 +330,9 @@ app.get("/g/:slug", needUser, (req, res) => {
       ${roasts.byUser[r.id] ? `<span class="roast">${esc(roasts.byUser[r.id])}</span>` : dots(r)}</div>
     <span class="pts">${r.points}<small>${r.correct}-${r.wrong}</small></span><span class="max">${r.maxPossible}</span></div>`).join("");
   const graveyard = board.filter((r) => r.busted);
-  const locked = games.filter((x) => isLocked(x)).slice(-8).reverse();
-  const lockedHtml = locked.map((x) => {
+  const live = games.filter((x) => x.status === "in");
+  const locked = games.filter((x) => isLocked(x) && x.status !== "in").slice(-8).reverse();
+  const splitCard = (x) => {
     const p = gamePicks(g.id, x.id);
     const away = p.filter((q) => q.team_id === x.away_id), home = p.filter((q) => q.team_id === x.home_id);
     const tot = away.length + home.length || 1;
@@ -340,12 +341,17 @@ app.get("/g/:slug", needUser, (req, res) => {
     return `<article class="split"><div class="ghead"><span class="bowl">${esc(x.name)}</span><span class="when">${esc(x.status_detail)}</span></div>
       <div class="bar"><span style="width:${pct(away)}%;background:${esc(x.away_color)}"></span><span style="width:${pct(home)}%;background:${esc(x.home_color)}"></span></div>
       <div class="sides"><div><b>${esc(x.away_abbr)}${x.away_score != null ? ` ${x.away_score}` : ""}</b> <em>${pct(away)}%</em><br>${who(away)}</div><div><b>${esc(x.home_abbr)}${x.home_score != null ? ` ${x.home_score}` : ""}</b> <em>${pct(home)}%</em><br>${who(home)}</div></div></article>`;
-  }).join("");
+  };
+  const lockedHtml = locked.map(splitCard).join("");
+  const liveHtml = live.map(splitCard).join("");
+  const hasCfp = games.some((x) => x.is_cfp);
   page(res, { title: g.name, user: req.user, body: `
     <section class="ghero"><span class="kicker">Standings · ${finals} of ${games.length} final</span><h1>${esc(g.name)}</h1>
       <div class="meta">${g.prize ? `<span class="prize">PRIZE: ${esc(g.prize)}</span>` : ""}<span>${board.length} player${board.length === 1 ? "" : "s"}</span></div>
       <div class="actions"><a class="btn" href="/picks">Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
+    ${liveHtml ? `<section class="livenow" data-live><h2><span class="dot"></span>Live now</h2><p class="muted small">Scores refresh every minute.</p>${liveHtml}</section>` : ""}
+    ${hasCfp ? `<p><a class="btn ghost" href="/g/${esc(g.slug)}/bracket">Playoff bracket</a></p>` : ""}
     ${roasts.recaps[0] ? `<section class="roastcard"><div class="rhead">${ICON.flame}<b>THE ROAST</b>${lastFinal ? `<span>AFTER ${esc(lastFinal.name.toUpperCase())}</span>` : ""}</div><p>${esc(roasts.recaps[0].text)}</p></section>`
       : `<section class="roastcard quiet"><div class="rhead">${ICON.flame}<b>THE ROAST</b></div><p>Warming up. The first roast drops when the first game goes final.</p></section>`}
     ${roasts.headlines.length ? `<section class="breaking"><b>BREAKING</b><div class="crawl"><span>${roasts.headlines.map((h) => esc(h.text)).join("  •  ")}</span></div></section>` : ""}
@@ -363,6 +369,42 @@ app.get("/g/:slug", needUser, (req, res) => {
       return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple", family: !!g.family, sealed: x.r.id !== req.user.id ? leaks : null })).join("")}</div>` : "";
     })()}
     ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
+});
+
+// ---------- Playoff bracket ----------
+app.get("/g/:slug/bracket", needUser, (req, res) => {
+  const g = loadGroup(req, res); if (!g) return;
+  const cfp = poolGames().filter((x) => x.is_cfp);
+  const roundOf = (x) => x.is_title ? 3 : /semifinal/i.test(x.name) ? 2 : /quarterfinal/i.test(x.name) ? 1 : 0;
+  const rounds = [["First Round", []], ["Quarterfinals", []], ["Semifinals", []], ["Championship", []]];
+  for (const x of cfp) rounds[roundOf(x)][1].push(x);
+  const mine = userPicks(req.user.id);
+  const members = db.prepare("SELECT COUNT(*) n FROM memberships WHERE group_id=?").get(g.id).n;
+  const matchup = (x) => {
+    const lockedNow = isLocked(x);
+    const p = lockedNow ? gamePicks(g.id, x.id) : [];
+    const pick = mine[x.id];
+    const row = (side) => {
+      const id = x[`${side}_id`];
+      const n = p.filter((q) => q.team_id === id).length;
+      const won = x.status === "post" && x.winner_id === id;
+      const lost = x.status === "post" && x.winner_id && x.winner_id !== id;
+      return `<div class="brow ${won ? "won" : ""} ${lost ? "lost" : ""} ${pick?.team_id === id && id ? "mine" : ""}" style="--tc:${esc(x[`${side}_color`] || "#5E574A")}">
+        ${x[`${side}_logo`] ? `<img src="${esc(x[`${side}_logo`])}" alt="" loading="lazy">` : `<span class="nologo"></span>`}
+        <span class="bt">${x[`${side}_rank`] ? `<sup>#${x[`${side}_rank`]}</sup>` : ""}${esc(x[`${side}_abbr`] || "TBD")}</span>
+        ${lockedNow && id ? `<span class="bn" title="${esc(p.filter((q) => q.team_id === id).map((q) => q.name).join(", "))}">${n}/${members}</span>` : ""}
+        ${x.status !== "pre" && x[`${side}_score`] != null ? `<b class="bs">${x[`${side}_score`]}</b>` : ""}
+      </div>`;
+    };
+    const when = x.status === "pre" ? `<time data-ts="${x.kickoff}"></time>` : x.status === "in" ? `<span class="live">${esc(x.status_detail || "Live")}</span>` : esc(x.status_detail);
+    return `<article class="bgame ${x.status === "in" ? "isLive" : ""}"><div class="bhead">${esc(x.name.replace(/^CFP (First Round|Quarterfinal|Semifinal|National Championship)\s*·?\s*/i, "") || x.name)}<span>${when}</span></div>
+      ${row("away")}${row("home")}
+      <div class="bfoot">${pick ? `Your pick: <b>${esc(pick.team_id === x.home_id ? x.home_abbr : x.away_abbr)}</b>` : x.home_id && x.away_id ? (lockedNow ? "No pick" : `<a href="/picks#g${esc(x.id)}">Make your pick</a>`) : "Waiting on an earlier game"}${lockedNow || !(x.home_id && x.away_id) ? "" : " · group picks show at kickoff"}</div></article>`;
+  };
+  page(res, { title: `${g.name} bracket`, user: req.user, wide: true, body: `${cfp.some((x) => x.status === "in") ? "<div data-live hidden></div>" : ""}
+    <section class="ghero"><span class="kicker">College Football Playoff</span><h1>The bracket</h1><div class="meta"><a href="/g/${esc(g.slug)}">← ${esc(g.name)} standings</a></div></section>
+    <p class="muted small">Numbers show how many of the ${members} in ${esc(g.name)} picked each team, once that game kicks off. Tap a number to see who.</p>
+    <div class="bracket">${rounds.map(([label, list]) => `<section class="bcol"><h3>${label}</h3>${list.map(matchup).join("") || `<p class="muted small">Not set yet</p>`}</section>`).join("")}</div>` });
 });
 
 app.post("/g/:slug/join", needUser, (req, res) => res.redirect(`/g/${req.params.slug}`));

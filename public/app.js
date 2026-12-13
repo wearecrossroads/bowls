@@ -128,6 +128,8 @@ document.querySelectorAll("[data-roastme]").forEach((b) => b.addEventListener("c
 
 // Picks page: jump past locked games to the next one that still needs a pick (or the next open one).
 (() => {
+  const saved = JSON.parse(sessionStorage.getItem("bpScroll") || "null"); sessionStorage.removeItem("bpScroll");
+  if (saved && saved[0] === location.pathname) return scrollTo(0, saved[1]);
   if (!document.querySelector(".pickspage") || location.hash) return;
   const open = [...document.querySelectorAll(".game:not(.locked)")];
   const target = open.find((c) => !c.classList.contains("picked")) || open[0];
@@ -184,3 +186,14 @@ document.addEventListener("click", async (e) => {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 });
+
+// While a game is live, refresh the page every minute (only when the tab is visible and nobody is typing).
+if (document.querySelector("[data-live], .game .live")) {
+  setInterval(() => {
+    if (document.visibilityState === "visible" && !document.activeElement?.matches("input, textarea, select")) {
+      sessionStorage.setItem("bpScroll", JSON.stringify([location.pathname, scrollY])); location.reload();
+    }
+  }, 60e3);
+}
+// Tap a pick count in the bracket to see who.
+document.addEventListener("click", (e) => { const n = e.target.closest(".brow .bn"); if (n && n.title) toast(n.title); });
