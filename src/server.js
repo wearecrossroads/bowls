@@ -436,7 +436,15 @@ app.post("/admin/sync", needUser, async (req, res) => {
   await runSync();
   res.redirect("/admin?msg=synced");
 });
-app.get("/healthz", (_req, res) => res.json({ ok: true, games: poolGames().length, lastSync: kv.get("last_sync") }));
+// Uptime monitors hit this. 503 when the ESPN sync has gone quiet for 30+ minutes, so scores aren't silently stale.
+app.get("/healthz", (_req, res) => {
+  const games = poolGames(), now = Date.now();
+  const lastSync = kv.get("last_sync");
+  const stale = !lastSync || now - Date.parse(lastSync) > 30 * 60e3;
+  // The deploy workflow checks this and holds off during games.
+  const gameWindow = games.some((g) => g.status === "in" || (g.status === "pre" && g.kickoff - now < 60 * 60e3 && g.kickoff - now > -4 * 3600e3));
+  res.status(stale ? 503 : 200).json({ ok: !stale, games: games.length, lastSync, stale, gameWindow });
+});
 
 // ---------- Sync loop ----------
 export async function runSync() {

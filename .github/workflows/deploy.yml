@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Deploy even if a game is live or kicks off within the hour"
+        type: boolean
+        default: false
 
 concurrency: deploy
 
@@ -23,6 +28,16 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
+      - name: Game-day guard
+        if: ${{ !inputs.force }}
+        run: |
+          # A deploy restarts the app. Don't do that during a game or in the hour before kickoff.
+          body=$(curl -s --max-time 15 https://bowls.wearecrossroads.org/healthz || echo '{}')
+          echo "$body"
+          if echo "$body" | grep -q '"gameWindow":true'; then
+            echo "::error::A game is live or kicks off within the hour, so this deploy is on hold. Re-run it later from the Actions tab (Run workflow), or tick force."
+            exit 1
+          fi
       - name: Deploy to Hetzner
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
