@@ -98,13 +98,13 @@ export function gameCard(g, pick, n, locked, fav, simple = false, kid = false) {
 
 const STYLE = { chalk: ["#2F62C9", "Chalk"], chaos: ["#D23A1E", "Chaos"], balanced: ["#1D7A43", "Balanced"], homer: ["#6E3BB5", "Homer"], cinderella: ["#C98A00", "Cinderella"] };
 // simple: shown where confidence doesn't count (a 1-point group, or a player only in those).
-export function identityCard(name, pr, { compact = false, simple = false, sealed = null } = {}) {
+export function identityCard(name, pr, { compact = false, simple = false, family = false, sealed = null } = {}) {
   let c = null;
   try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
   if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
   const [color, label] = STYLE[c.style] || STYLE.balanced;
   const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
-  const roast = simple && c.roast_plain ? c.roast_plain : c.roast;
+  const roast = family && c.roast_family ? c.roast_family : simple && c.roast_plain ? c.roast_plain : c.roast;
   const isSealed = !!(sealed?.(c.title) || sealed?.(roast));
   const title = sealed?.(c.title) ? "Sealed until kickoff" : c.title;
   // Data for the share image (drawn in the browser). Sealed cards can't be shared until they open.
@@ -113,7 +113,7 @@ export function identityCard(name, pr, { compact = false, simple = false, sealed
     <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
     <h3 class="idtitle">${esc(title)}</h3>
     <p class="idroast">${sealed?.(roast) ? `<i>This report names games that haven't kicked off yet. It opens once they do.</i>` : esc(roast)}</p>
-    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || c.simple_only ? "PICKS LIKE THE EXPERTS" : "DISCIPLINE")}</div>
+    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || family || c.simple_only || c.family_only ? "PICKS LIKE THE EXPERTS" : "DISCIPLINE")}</div>
     <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
     <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}
     ${share}

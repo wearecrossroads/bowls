@@ -152,6 +152,7 @@ app.get("/k/:key", (req, res) => {
   res.redirect("/");
 });
 
+const familyOnlyUser = (uid) => { const r = db.prepare("SELECT g.family FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=?").all(uid); return r.length > 0 && r.every((x) => x.family); };
 const kidsOf = (uid) => db.prepare("SELECT * FROM users WHERE parent_id=? ORDER BY name").all(uid);
 const ownsKid = (req, id) => db.prepare("SELECT * FROM users WHERE id=? AND parent_id=?").get(id, req.user.id);
 const backBar = (req) => { const p = auth.backUser(req); return p ? `<form method="post" action="/kids/back" class="savelink"><p>Picking as <b>${esc(req.user.name)}</b>.</p><button class="btn">Switch back to ${esc(p.name)}</button></form>` : ""; };
@@ -215,11 +216,12 @@ app.get("/picks", needUser, (req, res) => {
   const n = games.length;
   const title = games.find((g) => g.is_title);
   const simple = simpleOnly(req.user.id);
+  const familyOnly = familyOnlyUser(req.user.id);
   const dayOf = (g) => new Date(g.kickoff).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "short", day: "numeric" });
   const days = [];
   for (const g of games) { const d = dayOf(g); if (days.at(-1)?.d !== d) days.push({ d, games: [] }); days.at(-1).games.push(g); }
   const items = days.map(({ d, games: dg }) => `<section class="day"><h3><span>${esc(d.replace(",", "").replace(/(\w+) (\w+) (\d+)/, "$1, $2. $3"))}</span>${dg.some((x) => x.is_cfp) ? `<b class="pill">Playoff</b>` : `<small>${dg.length} game${dg.length > 1 ? "s" : ""}</small>`}</h3>
-    <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple, !!req.user.parent_id)).join("")}</div></section>`).join("");
+    <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple, !!req.user.parent_id || familyOnly)).join("")}</div></section>`).join("");
   page(res, { title: "My Picks", user: req.user, wide: true, body: `<div class="pickspage">${backBar(req)}
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
@@ -229,7 +231,7 @@ app.get("/picks", needUser, (req, res) => {
     <div class="extras">${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
-      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span>${req.user.parent_id ? "" : `<button type="button" class="linkish" data-roastme>Re-roast</button>`}</div><div id="myroast">${identityCard(req.user.name, pr, { simple })}</div></section>`;
+      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span>${req.user.parent_id ? "" : `<button type="button" class="linkish" data-roastme>Re-roast</button>`}</div><div id="myroast">${identityCard(req.user.name, pr, { simple, family: familyOnly })}</div></section>`;
       if (!roastsEnabled()) return "";
       return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 && !req.user.parent_id ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
@@ -239,7 +241,7 @@ app.get("/picks", needUser, (req, res) => {
       <button class="btn big" data-autorank="1">${ICON.bolt}Auto-pick favorites</button>
       <a class="btn ghost" href="/picks/rank">Drag to rank</a>
     </section>
-    <p class="muted howto">Tap a team to pick it. The yellow number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by the Vegas line</button></p>`}
+    <p class="muted howto">Tap a team to pick it. The yellow number is your confidence: ${n} for your surest pick, 1 for a coin flip, each number once. <button type="button" class="linkish" data-autorank="0">Re-rank my picks by ${familyOnly ? "what the experts think" : "the Vegas line"}</button></p>`}
     ${items || `<p class="muted">No games loaded yet. The schedule syncs from ESPN every few minutes.</p>`}</div>` });
 });
 
@@ -283,7 +285,7 @@ app.post("/api/roast-me", apiGuard, async (req, res) => {
   try {
     const card = await roastPicks(req.user.id, { force: true });
     if (!card) return res.status(400).json({ error: "Make at least 3 picks first" });
-    res.json({ ok: true, html: identityCard(req.user.name, latestPickRoast(req.user.id), { simple: simpleOnly(req.user.id) }) });
+    res.json({ ok: true, html: identityCard(req.user.name, latestPickRoast(req.user.id), { simple: simpleOnly(req.user.id), family: familyOnlyUser(req.user.id) }) });
   } catch (e) { console.error(e); res.status(500).json({ error: "The roaster is busy. Try again in a minute." }); }
 });
 app.post("/api/autorank", apiGuard, apiWrap((req) => autoRank(req.user.id, !!req.body.fill)));
@@ -358,7 +360,7 @@ app.get("/g/:slug", needUser, (req, res) => {
       const openNames = games.filter((x) => !isLocked(x)).flatMap((x) => [x.home_name, x.away_name])
         .filter((nm) => nm && nm.length > 2).flatMap((nm) => (/ St$/.test(nm) ? [nm, nm.replace(/ St$/, " State")] : [nm]));
       const leaks = (t) => openNames.some((nm) => new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t || ""));
-      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple", sealed: x.r.id !== req.user.id ? leaks : null })).join("")}</div>` : "";
+      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple", family: !!g.family, sealed: x.r.id !== req.user.id ? leaks : null })).join("")}</div>` : "";
     })()}
     ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
 });
@@ -375,6 +377,7 @@ app.get("/g/:slug/settings", needUser, (req, res) => {
     <form method="post" class="stack">
       <label>Group name<input name="name" value="${esc(g.name)}" maxlength="40"></label>
       <label>Scoring<select name="scoring"><option value="confidence" ${g.scoring !== "simple" ? "selected" : ""}>Confidence points (rank your picks)</option><option value="simple" ${g.scoring === "simple" ? "selected" : ""}>1 point per correct pick (easy, good for kids)</option></select></label>
+      <label><input type="checkbox" name="family" value="1" ${g.family ? "checked" : ""}> Family group (kids playing): family-style roasts that never mention Vegas, odds or betting</label>
       <label>Prize (optional)<input name="prize" value="${esc(g.prize)}" maxlength="80" placeholder="Winner picks the restaurant"></label>
       <label>Inside jokes for the roaster (optional)<textarea name="roast_context" maxlength="1000" rows="4" placeholder="Uncle Ray picks Georgia no matter what. Sarah has never watched a game.">${esc(g.roast_context)}</textarea></label>
       <button class="btn">Save</button></form>
@@ -392,8 +395,8 @@ app.post("/g/:slug/settings", needUser, (req, res) => {
   const g = loadGroup(req, res); if (!g) return;
   if (!isCommish(req, g)) return res.redirect(`/g/${g.slug}`);
   const scoring = req.body.scoring === "simple" ? "simple" : "confidence";
-  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_context=?, scoring=? WHERE id=?").run(
-    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), String(req.body.roast_context || "").slice(0, 1000), scoring, g.id);
+  db.prepare("UPDATE groups_ SET name=?, prize=?, roast_context=?, scoring=?, family=? WHERE id=?").run(
+    String(req.body.name || g.name).slice(0, 40), String(req.body.prize || "").slice(0, 80), String(req.body.roast_context || "").slice(0, 1000), scoring, req.body.family === "1" ? 1 : 0, g.id);
   res.redirect(`/g/${g.slug}/settings?msg=saved`);
 });
 

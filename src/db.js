@@ -100,6 +100,7 @@ for (const sql of [
   "ALTER TABLE roasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'roast'",
   "ALTER TABLE users ADD COLUMN parent_id INTEGER REFERENCES users(id) ON DELETE CASCADE", // kid players have no email
   "ALTER TABLE users ADD COLUMN remind_off INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE groups_ ADD COLUMN family INTEGER NOT NULL DEFAULT 0", // family voice for roasts, no betting talk
   "ALTER TABLE groups_ ADD COLUMN scoring TEXT NOT NULL DEFAULT 'confidence'", // confidence or simple
 ]) { try { db.exec(sql); } catch { /* already there */ } }
 
