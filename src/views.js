@@ -97,7 +97,8 @@ export function gameCard(g, pick, n, locked, fav, simple = false) {
 }
 
 const STYLE = { chalk: ["#2F62C9", "Chalk"], chaos: ["#D23A1E", "Chaos"], balanced: ["#1D7A43", "Balanced"], homer: ["#6E3BB5", "Homer"], cinderella: ["#C98A00", "Cinderella"] };
-export function identityCard(name, pr, { compact = false } = {}) {
+// simple: shown where confidence doesn't count (a 1-point group, or a player only in those).
+export function identityCard(name, pr, { compact = false, simple = false } = {}) {
   let c = null;
   try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
   if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
@@ -106,8 +107,8 @@ export function identityCard(name, pr, { compact = false } = {}) {
   return `<article class="idcard ${compact ? "compact" : ""}" style="--sc:${color}">
     <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
     <h3 class="idtitle">${esc(c.title)}</h3>
-    <p class="idroast">${esc(c.roast)}</p>
-    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, "DISCIPLINE")}</div>
+    <p class="idroast">${esc(simple && c.roast_plain ? c.roast_plain : c.roast)}</p>
+    ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || c.simple_only ? "SIDES WITH VEGAS" : "DISCIPLINE")}</div>
     <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
     <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}
   </article>`;

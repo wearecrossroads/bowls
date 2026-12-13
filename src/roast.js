@@ -117,7 +117,8 @@ export const latestRoasts = (groupId) => {
 const PickRoastSchema = z.object({
   title: z.string().describe('2 to 4 word identity title that fits the style and meters you were given, like "The Chalk Commander", "Chaos Agent", "Vegas Truther", "Upset Whisperer". Never use the word bracket.'),
   roast: z.string().describe("The roast: one setup and one punchline, 2 sentences max, about 40 words. Name at most two picks. At most one number."),
-  signature_pick: z.string().describe("The single most defining pick, 8 words or fewer, e.g. Buffalo over North Texas"),
+  roast_plain: z.string().describe("The same joke rewritten for a 1-point-per-win league where confidence numbers don't exist: no confidence numbers or confidence talk at all. Same length and punch."),
+  signature_pick: z.string().describe("The single most defining pick, 8 words or fewer, team over team only, no numbers. e.g. Buffalo over North Texas"),
   if_this_hits: z.string().describe("One short line written as the dream headline if it comes true. Must be about a pick the roast did NOT mention."),
 });
 
@@ -158,7 +159,7 @@ Already decided from their picks (your title and roast must agree with these):
 - Discipline ${stats.discipline}/5 (${simple ? "how often they side with Vegas" : "how closely their confidence order follows the Vegas lines"})
 
 Pick the ONE funniest angle in this slate and build the joke around it. Options: loyalty to one team or conference, a wild upset call, playing it all chalk, ${simple ? "picking with their heart" : "a big confidence number on a coin flip or a tiny one on a sure thing"}. Don't list stats. Setup, then punchline.
-${simple ? "This player is in a 1-point-per-win league and may be a young kid: keep it extra friendly and never mention confidence numbers." : ""}
+${simple ? "This player is only in 1-point-per-win leagues and may be a young kid: keep it extra friendly and never mention confidence numbers anywhere on the card." : "This player is in a confidence-points league, so the main roast can use their confidence choices. Their card also shows in 1-point-per-win leagues, which is what roast_plain is for."}
 ${EXAMPLES}
 
 Their picks${simple ? "" : ", most confident first"}:
@@ -175,7 +176,7 @@ export function pickSlate(userId) {
 
 export const latestPickRoast = (userId) => db.prepare("SELECT * FROM pick_roasts WHERE user_id=? ORDER BY created_at DESC LIMIT 1").get(userId);
 
-export async function roastPicks(userId, { force = false, dryRun = false } = {}) {
+export async function roastPicks(userId, { force = false, dryRun = false, asSimple = false } = {}) {
   if (!client) return null;
   const user = db.prepare("SELECT * FROM users WHERE id=?").get(userId);
   const { picked, picks, complete } = pickSlate(userId);
@@ -183,7 +184,7 @@ export async function roastPicks(userId, { force = false, dryRun = false } = {})
   const hash = picked.map((g) => `${g.id}:${picks[g.id].team_id}:${picks[g.id].confidence}`).sort().join("|");
   const last = latestPickRoast(userId);
   if (!force && last && (last.picks_hash === hash || Date.now() - last.created_at < 20 * 60e3)) return null;
-  const simpleUserFlag = db.prepare("SELECT COUNT(*) n FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? AND g.scoring<>'simple'").get(userId).n === 0;
+  const simpleUserFlag = asSimple || db.prepare("SELECT COUNT(*) n FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=? AND g.scoring<>'simple'").get(userId).n === 0;
   const lines = picked.sort((a, b) => picks[b.id].confidence - picks[a.id].confidence).map((g) => {
     const p = picks[g.id];
     const team = p.team_id === g.home_id ? g.home_name : g.away_name;
@@ -200,7 +201,7 @@ export async function roastPicks(userId, { force = false, dryRun = false } = {})
   const prompt = pickRoastPrompt(user.name, lines, stats, upsets, picked.length, simpleUserFlag);
   const res = await callClaude(prompt, PickRoastSchema);
   if (!res) return null;
-  const card = { ...res.parsed_output, boldness: stats.boldness, discipline: stats.discipline, style: stats.style };
+  const card = { ...res.parsed_output, simple_only: simpleUserFlag, boldness: stats.boldness, discipline: stats.discipline, style: stats.style };
   if (dryRun) return card;
   db.prepare("INSERT INTO pick_roasts(user_id,text,picks_hash,created_at,card) VALUES (?,?,?,?,?)").run(userId, card.roast, hash, Date.now(), JSON.stringify(card));
   return card;

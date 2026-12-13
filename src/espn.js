@@ -67,7 +67,7 @@ VALUES (@id,@name,@kickoff,@status,@status_detail,@is_cfp,@is_title,@venue,@tv,@
   @away_id,@away_name,@away_abbr,@away_logo,@away_color,@away_rank,@away_record,@away_score,@winner_id,@updated_at)
 ON CONFLICT(id) DO UPDATE SET name=excluded.name,kickoff=excluded.kickoff,status=excluded.status,
   status_detail=excluded.status_detail,is_cfp=excluded.is_cfp,is_title=excluded.is_title,venue=excluded.venue,
-  tv=excluded.tv,spread=CASE WHEN excluded.spread<>'' THEN excluded.spread ELSE games.spread END,
+  tv=excluded.tv,spread=CASE WHEN excluded.spread<>'' AND games.status='pre' AND games.kickoff>@now THEN excluded.spread ELSE games.spread END,
   home_id=excluded.home_id,home_name=excluded.home_name,home_abbr=excluded.home_abbr,home_logo=excluded.home_logo,
   home_color=excluded.home_color,home_rank=excluded.home_rank,home_record=excluded.home_record,home_score=excluded.home_score,
   away_id=excluded.away_id,away_name=excluded.away_name,away_abbr=excluded.away_abbr,away_logo=excluded.away_logo,
@@ -81,7 +81,7 @@ export function storeEvents(events) {
   const tx = db.transaction((rows) => {
     for (const g of rows) {
       if (!g.kickoff || g.kickoff < startMs) continue;
-      const row = { ...g, updated_at: now };
+      const row = { ...g, updated_at: now, now: Date.now() };
       for (const side of ["home", "away"]) for (const [k, v] of Object.entries(g[side])) if (k !== "winner") row[`${side}_${k}`] = v;
       row.winner_id = g.winnerId;
       delete row.home; delete row.away; delete row.winnerId;

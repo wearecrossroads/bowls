@@ -218,7 +218,7 @@ app.get("/picks", needUser, (req, res) => {
     ${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
-      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span><button type="button" class="linkish" data-roastme>Re-roast</button></div><div id="myroast">${identityCard(req.user.name, pr)}</div></section>`;
+      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span><button type="button" class="linkish" data-roastme>Re-roast</button></div><div id="myroast">${identityCard(req.user.name, pr, { simple })}</div></section>`;
       if (!roastsEnabled()) return "";
       return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
@@ -271,7 +271,7 @@ app.post("/api/roast-me", apiGuard, async (req, res) => {
   try {
     const card = await roastPicks(req.user.id, { force: true });
     if (!card) return res.status(400).json({ error: "Make at least 3 picks first" });
-    res.json({ ok: true, html: identityCard(req.user.name, latestPickRoast(req.user.id)) });
+    res.json({ ok: true, html: identityCard(req.user.name, latestPickRoast(req.user.id), { simple: simpleOnly(req.user.id) }) });
   } catch (e) { console.error(e); res.status(500).json({ error: "The roaster is busy. Try again in a minute." }); }
 });
 app.post("/api/autorank", apiGuard, apiWrap((req) => autoRank(req.user.id, !!req.body.fill)));
@@ -342,7 +342,7 @@ app.get("/g/:slug", needUser, (req, res) => {
     ${(() => {
       if (!games.some((x) => isLocked(x))) return "";
       const cards = board.map((r) => ({ r, pr: latestPickRoast(r.id) })).filter((x) => x.pr?.card);
-      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true })).join("")}</div>` : "";
+      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple" })).join("")}</div>` : "";
     })()}
     ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
 });

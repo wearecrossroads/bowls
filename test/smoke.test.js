@@ -90,3 +90,17 @@ test("slate stats: badge and meters agree", async () => {
   s = slateStats(chaos, true);
   assert.equal(s.style, "chaos"); assert.equal(s.boldness, 5); assert.equal(s.discipline, 1);
 });
+
+test("Vegas line updates before kickoff, freezes after", async () => {
+  const { storeEvents } = await import("../src/espn.js");
+  const e = ev("77", "2026-12-20T19:00Z", "Freeze Bowl");
+  storeEvents([e]);
+  e.competitions[0].odds = [{ details: "H77 -6.5" }];
+  storeEvents([e]);
+  assert.equal(db.prepare("SELECT spread FROM games WHERE id='77'").get().spread, "H77 -6.5");
+  db.prepare("UPDATE games SET status='in' WHERE id='77'").run();
+  e.competitions[0].odds = [{ details: "H77 -1" }];
+  e.competitions[0].status.type.state = "in";
+  storeEvents([e]);
+  assert.equal(db.prepare("SELECT spread FROM games WHERE id='77'").get().spread, "H77 -6.5");
+});
