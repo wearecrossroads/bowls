@@ -27,7 +27,7 @@ Rules you always follow:
 - Roast the picks, the confidence choices, the standings and the bad luck. Never roast appearance, identity, family situations, health, money, religion or anything outside football.
 - No profanity, slurs or sexual content.
 - Use real football flavor: bowl names, upsets, blown leads, "rode them all the way and they lost by 30".
-- Be specific to the data given. Never invent results or picks.
+- Be specific to the data given. Never invent results or picks. Only put a team in the bowl it's listed with.
 - Keep each roast short and punchy. No hashtags, no emoji spam (one emoji max per roast).
 - Don't use em dashes.
 - It's bowl season: never say bracket, seed, Final Four or other March Madness words.
@@ -117,7 +117,7 @@ export const latestRoasts = (groupId) => {
 const PickRoastSchema = z.object({
   title: z.string().describe('2 to 4 word identity title that fits the style and meters you were given, like "The Chalk Commander", "Chaos Agent", "Vegas Truther", "Upset Whisperer". Never use the word bracket.'),
   roast: z.string().describe("The roast: one setup and one punchline, 2 sentences max, about 40 words. Name at most two picks. At most one number."),
-  roast_plain: z.string().describe("The same joke rewritten for a 1-point-per-win league with kids in it: no confidence numbers or confidence talk, and no Vegas, betting, lines, spreads or odds (say 'the experts'). Same length and punch."),
+  roast_plain: z.string().describe("A fresh joke about the same slate for a 1-point-per-win family league where kids read it. Write it from scratch, don't swap words in the main roast. Same energy: goofy comparisons, announcer drama, real teasing about the picks. No confidence numbers, no money, Vegas, betting, lines, spreads or odds (say 'the experts')."),
   signature_pick: z.string().describe("The single most defining pick, 8 words or fewer, team over team only, no numbers. e.g. Buffalo over North Texas"),
   if_this_hits: z.string().describe("One short line written as the dream headline if it comes true. Must be about a pick the roast did NOT mention."),
 });
