@@ -40,7 +40,7 @@ export function buildReminders(now = Date.now()) {
     for (const { k, miss } of kids) parts.push(`${k.name} still needs ${miss.length === 1 ? "a pick" : `${miss.length} picks`}:`, ...miss.map(line), "");
     parts.push(`Make your picks: ${auth.loginLink(u)}`);
     if (kids.length) parts.push(`(Open Me, then "Pick as" to hand the phone over.)`);
-    parts.push("", "Picks lock at kickoff. No money, just bragging rights.", `Don't want these? Turn them off on your Me page: ${auth.baseUrl()}/me`);
+    parts.push("", "Picks lock at kickoff.", `Don't want these? Turn them off on your Me page: ${auth.baseUrl()}/me`);
     out.push({ user: u, subject, text: parts.join("\n"), total });
   }
   return out;

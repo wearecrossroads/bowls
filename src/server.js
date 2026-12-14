@@ -347,7 +347,7 @@ app.get("/g/:slug", needUser, (req, res) => {
   const hasCfp = games.some((x) => x.is_cfp);
   page(res, { title: g.name, user: req.user, body: `
     <section class="ghero"><span class="kicker">Standings · ${finals} of ${games.length} final</span><h1>${esc(g.name)}</h1>
-      <div class="meta">${g.prize ? `<span class="prize">PRIZE: ${esc(g.prize)}</span>` : ""}<span>${board.length} player${board.length === 1 ? "" : "s"}</span></div>
+      <div class="meta">${g.prize ? `<span class="prize">PRIZE: ${esc(g.prize)}</span>` : `<span>Playing for bragging rights</span>`}<span>${board.length} player${board.length === 1 ? "" : "s"}</span></div>
       <div class="actions"><a class="btn" href="/picks">Make my picks</a><button class="btn ghost" data-copy="${esc(auth.baseUrl())}/join/${esc(g.invite_code)}">Copy invite link</button>
       ${isCommish(req, g) ? `<a class="btn ghost" href="/g/${esc(g.slug)}/settings">Settings</a>` : ""}</div></section>
     ${liveHtml ? `<section class="livenow" data-live><h2><span class="dot"></span>Live now</h2><p class="muted small">Scores refresh every minute.</p>${liveHtml}</section>` : ""}
