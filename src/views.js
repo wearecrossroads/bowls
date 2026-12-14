@@ -98,22 +98,26 @@ export function gameCard(g, pick, n, locked, fav, simple = false, kid = false) {
 
 const STYLE = { chalk: ["#2F62C9", "Chalk"], chaos: ["#D23A1E", "Chaos"], balanced: ["#1D7A43", "Balanced"], homer: ["#6E3BB5", "Homer"], cinderella: ["#C98A00", "Cinderella"] };
 // simple: shown where confidence doesn't count (a 1-point group, or a player only in those).
-export function identityCard(name, pr, { compact = false, simple = false, family = false, sealed = null } = {}) {
+export function identityCard(name, pr, { compact = false, simple = false, family = false, sealed = null, preview = false } = {}) {
   let c = null;
   try { c = pr?.card ? JSON.parse(pr.card) : null; } catch { c = null; }
   if (!c) return pr ? `<p class="roastline">${esc(pr.text)}</p>` : "";
   const [color, baseLabel] = STYLE[c.style] || STYLE.balanced;
   const label = family || c.family_only ? ({ chalk: "Safe Picks", chaos: "Upset Hunter" }[c.style] || baseLabel) : baseLabel;
   const meter = (v, l) => `<div class="meter"><span>${l}</span><i>${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= v ? "on" : ""}"></b>`).join("")}</i></div>`;
-  const roast = family && c.roast_family ? c.roast_family : simple && c.roast_plain ? c.roast_plain : c.roast;
-  const isSealed = !!(sealed?.(c.title) || sealed?.(roast));
-  const title = sealed?.(c.title) ? "Sealed until kickoff" : c.title;
+  let roast = family && c.roast_family ? c.roast_family : simple && c.roast_plain ? c.roast_plain : c.roast;
+  let title = c.title;
+  // Preview mode (before kickoff), or a report that would give away an open pick: show the no-spoilers teaser.
+  if (preview || sealed?.(roast)) { if (c.preview) { roast = c.preview; title = c.preview_title || title; } else if (preview) return ""; }
+  if (sealed?.(title)) title = c.preview_title && !sealed(c.preview_title) ? c.preview_title : "Sealed until kickoff";
+  const isSealed = !!(sealed?.(title) || sealed?.(roast));
   // Data for the share image (drawn in the browser). Sealed cards can't be shared until they open.
   const share = isSealed ? "" : `<button type="button" class="idshare" data-share data-name="${esc(name)}" data-title="${esc(title)}" data-roast="${esc(roast)}" data-label="${esc(label)}" data-color="${color}" data-sig="${sealed?.(c.signature_pick) ? "" : esc(c.signature_pick || "")}" data-if="${sealed?.(c.if_this_hits) ? "" : esc(c.if_this_hits || "")}">Share</button>`;
   return `<article class="idcard ${compact ? "compact" : ""}" style="--sc:${color}">
     <div class="idtop"><span class="idname">Scouting report · ${esc(name)}</span><span class="idstyle">${label}</span></div>
     <h3 class="idtitle">${esc(title)}</h3>
     <p class="idroast">${sealed?.(roast) ? `<i>This report names games that haven't kicked off yet. It opens once they do.</i>` : esc(roast)}</p>
+    ${preview ? `<p class="muted small">Preview. No picks shown until kickoff.</p>` : ""}
     ${compact ? "" : `<div class="meters">${meter(c.boldness, "BOLDNESS")}${meter(c.discipline, simple || family || c.simple_only || c.family_only ? "PICKS LIKE THE EXPERTS" : "DISCIPLINE")}</div>
     <p class="idsig"><b>SIGNATURE PICK</b>${esc(c.signature_pick)}</p>
     <p class="idif"><b>IF THIS HITS</b>${esc(c.if_this_hits)}</p>`}

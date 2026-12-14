@@ -231,7 +231,8 @@ app.get("/picks", needUser, (req, res) => {
     <div class="extras">${(() => {
       const pr = latestPickRoast(req.user.id);
       const slate = pickSlate(req.user.id);
-      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span>${req.user.parent_id ? "" : `<button type="button" class="linkish" data-roastme>Re-roast</button>`}</div><div id="myroast">${identityCard(req.user.name, pr, { simple, family: familyOnly })}</div></section>`;
+      if (pr) return `<section class="mine"><div class="minehead"><span>${ICON.flame} YOUR PICKS, ROASTED</span>${req.user.parent_id ? "" : `<button type="button" class="linkish" data-roastme>Re-roast</button>`}</div><div id="myroast">${identityCard(req.user.name, pr, { simple, family: familyOnly })}</div>
+        <p class="muted small">Your group sees a no-spoilers preview of this right now. The full report opens to them at the first kickoff, and anything about a game that hasn't started stays hidden until it kicks off.</p></section>`;
       if (!roastsEnabled()) return "";
       return `<section class="roastcard quiet mine"><div class="rhead">${ICON.flame}<b>YOUR PICKS, ROASTED</b></div><div id="myroast"><p>${slate.complete ? "Your roast is cooking. Check back in a minute." : `Finish all ${slate.games.length} open games and you get a scouting report on your picks. It won't be gentle.`} ${slate.picked.length >= 3 && !req.user.parent_id ? `<button type="button" class="linkish" data-roastme>Roast me now</button>` : ""}</p></div></section>`;
     })()}
@@ -360,13 +361,20 @@ app.get("/g/:slug", needUser, (req, res) => {
     <p class="muted small">MAX is the most points someone can still reach. Faded rows can't catch the leader anymore.</p>
     ${graveyard.length ? `<section class="grave"><div class="rhead">${ICON.tomb}<b>THE GRAVEYARD</b></div><p>Can't catch the leader anymore: ${graveyard.map((r) => `<b>${esc(r.name)}</b>`).join(", ")}. Rest in peace${g.scoring === "simple" ? "" : ", sweet confidence points"}.</p></section>` : ""}
     ${(() => {
-      if (!games.some((x) => isLocked(x))) return "";
       const cards = board.map((r) => ({ r, pr: latestPickRoast(r.id) })).filter((x) => x.pr?.card);
+      const first = games.find((x) => !isLocked(x));
+      const started = games.some((x) => isLocked(x));
       // A card can name games that haven't kicked off. Hide any part that mentions a team still open.
-      const openNames = games.filter((x) => !isLocked(x)).flatMap((x) => [x.home_name, x.away_name])
+      const nameList = (list) => list.flatMap((x) => [x.home_name, x.away_name])
         .filter((nm) => nm && nm.length > 2).flatMap((nm) => (/ St$/.test(nm) ? [nm, nm.replace(/ St$/, " State")] : [nm]));
-      const leaks = (t) => openNames.some((nm) => new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t || ""));
-      return cards.length ? `<h2>Scouting reports</h2><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, { compact: true, simple: g.scoring === "simple", family: !!g.family, sealed: x.r.id !== req.user.id ? leaks : null })).join("")}</div>` : "";
+      const matcher = (names) => (t) => names.some((nm) => new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t || ""));
+      const leaks = matcher(nameList(games.filter((x) => !isLocked(x))));
+      const opts = (x) => ({ compact: true, simple: g.scoring === "simple", family: !!g.family, sealed: x.r.id !== req.user.id ? leaks : null });
+      if (!started) {
+        const html = cards.map((x) => identityCard(x.r.name, x.pr, { ...opts(x), preview: true, sealed: leaks })).join("");
+        return `<h2>Scouting previews</h2><p class="muted small">Everyone's pick style, roasted, with no picks given away. Full scouting reports open to the group at the first kickoff${first ? `, <time data-ts="${first.kickoff}"></time>` : ""}. Anything about a game that hasn't started stays hidden until that game kicks off.</p>${html ? `<div class="idgrid">${html}</div>` : `<p class="muted">Previews show up here as people finish their picks.</p>`}`;
+      }
+      return cards.length ? `<h2>Scouting reports</h2><p class="muted small">Anything about a game that hasn't kicked off yet stays hidden until it does. Before then you see the no-spoilers preview.</p><div class="idgrid">${cards.map((x) => identityCard(x.r.name, x.pr, opts(x))).join("")}</div>` : "";
     })()}
     ${lockedHtml ? `<h2>Who picked what</h2><p class="muted small">Picks show once a game kicks off.</p>${lockedHtml}` : ""}` });
 });

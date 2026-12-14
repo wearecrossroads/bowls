@@ -2,7 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { db } from "./db.js";
+import { db, kv } from "./db.js";
 import { leaderboard, poolGames, userPicks, isLocked, parseSpread, favoriteId } from "./picks.js";
 
 const MODEL = process.env.ROAST_MODEL || "claude-opus-5-5";
@@ -139,6 +139,8 @@ const pickFields = {
   roast: z.string().describe("The roast: one setup and one punchline, 2 sentences max, about 40 words. Name at most two picks. At most one number."),
   signature_pick: z.string().describe("The single most defining pick, 8 words or fewer, team over team only, no numbers. e.g. Buffalo over North Texas"),
   if_this_hits: z.string().describe("One short line written as the dream headline if it comes true. Must be about a pick the roast did NOT mention. Only call it an upset or stunner if that pick is marked UNDERDOG."),
+  preview: z.string().describe("A no-spoilers teaser the whole group sees before kickoff: 1 or 2 sentences roasting their pick STYLE (played it safe, upset-happy, all over the place, loyal to someone) without naming ANY team, school, mascot, bowl, conference or specific pick. Same humor as the roast. Never mention Vegas, odds, lines, betting or gambling here, since kids may read it."),
+  preview_title: z.string().describe("A 2 to 4 word title for the preview, with no team, school, mascot or bowl names. Can match the main title if that has none."),
 };
 const plainField = z.string().describe("The same joke rewritten for a 1-point-per-win league where confidence numbers don't exist: no confidence numbers or confidence talk at all. Same length and punch.");
 const familyField = z.string().describe("A fresh joke about this slate for their FAMILY group (parents and young kids read it). Write it from scratch, don't swap words in the main roast. Medium family trash talk: goofy comparisons, announcer drama, sibling and parent banter. Never mention Vegas, oddsmakers, odds, lines, spreads, betting or money; the favorite is 'the experts' pick'. Nothing that would actually sting a kid.");
@@ -234,7 +236,7 @@ export async function roastPicks(userId, { force = false, dryRun = false, asSimp
   const prompt = pickRoastPrompt(user.name, lines, stats, upsets, picked.length, { simple: simpleUserFlag, familyOnly, familyAlso, plain, context });
   // Family cards get a code-side check too: the model sometimes slips a betting word into a title.
   const BANNED = /\b(gambl\w*|bet|bets|betting|odds|oddsmakers?|vegas|spreads?|wager\w*|bookies?|chalk)\b/i;
-  const familyText = (c) => familyOnly ? [c.title, c.roast, c.signature_pick, c.if_this_hits] : familyAlso ? [c.title, c.signature_pick, c.if_this_hits, c.roast_family] : [];
+  const familyText = (c) => familyOnly ? [c.title, c.roast, c.signature_pick, c.if_this_hits, c.preview, c.preview_title] : familyAlso ? [c.title, c.signature_pick, c.if_this_hits, c.roast_family, c.preview, c.preview_title] : [];
   let res = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const note = attempt ? `\n\nYour last card used a banned word (${familyText(res.parsed_output).join(" ").match(BANNED)?.[0]}). Write it again with no betting or gambling words at all, and no "chalk".` : "";
@@ -255,6 +257,12 @@ export async function roastPicks(userId, { force = false, dryRun = false, asSimp
 // Pick timers live in memory, so a deploy right after someone finishes would otherwise skip them.
 export function catchUpPickRoasts() {
   if (!client) return;
+  // One-time: cards made before previews existed get remade once so the group has a preview to show.
+  for (const r of db.prepare("SELECT user_id, card FROM pick_roasts p WHERE created_at=(SELECT MAX(created_at) FROM pick_roasts q WHERE q.user_id=p.user_id)").all()) {
+    if (r.card?.includes('"preview"') || kv.get(`preview_backfill:${r.user_id}`)) continue;
+    kv.set(`preview_backfill:${r.user_id}`, "1");
+    roastPicks(r.user_id, { force: true }).catch((e) => console.error("preview backfill failed", e.message));
+  }
   const rows = db.prepare(`SELECT p.user_id, MAX(p.updated_at) last_pick, (SELECT MAX(created_at) FROM pick_roasts r WHERE r.user_id=p.user_id) last_card
     FROM picks p GROUP BY p.user_id`).all();
   for (const r of rows) {
