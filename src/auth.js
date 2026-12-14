@@ -98,14 +98,22 @@ export async function sendEmail(to, subject, text) {
 export async function sendMagicLink(user) {
   const link = createMagicLink(user.id);
   if (!emailEnabled()) return false;
+  // A time in the subject keeps each email out of the same Gmail thread. Gmail hides text that repeats
+  // an earlier email in a thread, which can leave just "Hey Zac," showing.
+  const at = new Date().toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({
       from: fromAddress(),
       to: [user.email],
-      subject: "Your Bowl Madness sign-in link",
-      text: `Hey ${user.name},\n\nTap to sign in to Bowl Madness: ${link}\n\nThis link works once and expires in 30 minutes.`,
+      subject: `Your Bowl Madness sign-in link (${at})`,
+      text: `Tap to sign in to Bowl Madness, ${user.name}: ${link}\n\nThis link works once and expires in 30 minutes.`,
+      html: `<div style="font-family:Arial,sans-serif;font-size:16px;color:#17150F">
+        <p>Tap to sign in to Bowl Madness, ${esc(user.name)}.</p>
+        <p><a href="${esc(link)}" style="display:inline-block;background:#1D5C35;color:#fff;padding:12px 22px;border-radius:6px;text-decoration:none;font-weight:bold">Sign me in</a></p>
+        <p style="font-size:13px;color:#5E574A">Or paste this link: ${esc(link)}<br>It works once and expires in 30 minutes. Sent ${esc(at)} ET.</p></div>`,
     }),
   });
   if (!res.ok) throw new Error(`email failed: ${res.status}`);
