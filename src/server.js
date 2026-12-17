@@ -480,7 +480,10 @@ app.get("/admin", needUser, (req, res) => {
   if (!req.user.is_admin) return res.redirect("/");
   const games = db.prepare("SELECT * FROM games ORDER BY kickoff").all();
   const users = db.prepare("SELECT COUNT(*) n FROM users").get().n;
-  const people = db.prepare("SELECT id, name, parent_id, late_until FROM users ORDER BY name").all();
+  const people = db.prepare(`SELECT u.id, u.name, u.email, u.parent_id, u.late_until,
+    (SELECT GROUP_CONCAT(g.name, ', ') FROM memberships m JOIN groups_ g ON g.id=m.group_id WHERE m.user_id=u.id) groups
+    FROM users u ORDER BY u.name`).all();
+  const allGroups = db.prepare("SELECT id, name FROM groups_ ORDER BY name").all();
   page(res, { title: "Admin", user: req.user, body: `<h1>Admin</h1>
     <section class="panel"><p>Last ESPN sync: <b>${esc(kv.get("last_sync") || "never")}</b> · ${users} players · roasts ${roastsEnabled() ? "on" : "off (no API key)"}</p>
     <form method="post" action="/admin/sync"><button class="btn">Sync with ESPN now</button></form></section>
@@ -489,10 +492,11 @@ app.get("/admin", needUser, (req, res) => {
       <form method="post" action="/admin/reminders"><button class="btn ghost" name="on" value="${remindersOn() ? "0" : "1"}">${remindersOn() ? "Turn off" : "Turn on"}</button></form>
       <p><a href="/admin/reminders/preview">Preview what would go out right now</a></p></section>
     <section class="panel" id="late"><h2>Players</h2>
-      <p class="muted">Rename anyone here. <b>Late picks</b> is for someone who missed games but hasn't seen them. Opens every game they haven't picked, even ones that already finished, for 48 hours. Results are hidden on their picks page. Picks made before kickoff stay locked.</p>
+      <p class="muted">Rename anyone, or add them to a group. Picks count in every group a person is in. <b>Late picks</b> is for someone who missed games but hasn't seen them. Opens every game they haven't picked, even ones that already finished, for 48 hours. Results are hidden on their picks page. Picks made before kickoff stay locked.</p>
       <table class="board"><tbody>${people.map((u) => {
         const on = u.late_until > Date.now();
-        return `<tr><td><b>${esc(u.name)}</b>${u.parent_id ? ` <small class="muted">kid player</small>` : ""}${on ? `<br><small>Open until <time data-ts="${u.late_until}"></time></small>` : ""}</td>
+        return `<tr><td><b>${esc(u.name)}</b>${u.parent_id ? ` <small class="muted">kid player</small>` : ""}<br><small class="muted">${u.parent_id ? "" : esc(u.email) + " · "}${esc(u.groups || "no groups")}</small>${on ? `<br><small>Open until <time data-ts="${u.late_until}"></time></small>` : ""}</td>
+        <td><form method="post" action="/admin/member/${u.id}" class="inline"><select name="group" aria-label="Add to group">${allGroups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select><button class="btn tiny ghost">Add to group</button></form></td>
         <td><form method="post" action="/admin/name/${u.id}" class="inline"><input name="name" value="${esc(u.name)}" maxlength="40" aria-label="Name"><button class="btn tiny ghost">Rename</button></form></td>
         <td><form method="post" action="/admin/late/${u.id}"><button class="btn tiny ${on ? "ghost" : ""}" name="on" value="${on ? "0" : "1"}">${on ? "Close" : "Open late picks"}</button></form></td></tr>`;
       }).join("")}</tbody></table></section>
@@ -509,6 +513,13 @@ app.post("/admin/games/:id/:action", needUser, (req, res) => {
     if (ex) db.prepare("DELETE FROM picks WHERE game_id=?").run(req.params.id);
   })();
   res.redirect("/admin?msg=excluded");
+});
+app.post("/admin/member/:id", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.sendStatus(403);
+  const u = db.prepare("SELECT id FROM users WHERE id=?").get(Number(req.params.id));
+  const g = db.prepare("SELECT id FROM groups_ WHERE id=?").get(Number(req.body.group));
+  if (u && g) db.prepare("INSERT OR IGNORE INTO memberships(group_id,user_id) VALUES (?,?)").run(g.id, u.id);
+  res.redirect("/admin?msg=saved#late");
 });
 app.post("/admin/name/:id", needUser, (req, res) => {
   if (!req.user.is_admin) return res.sendStatus(403);
