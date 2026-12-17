@@ -3,7 +3,7 @@ import cookieParser from "cookie-parser";
 import { db, kv } from "./db.js";
 import { layout, esc, gameCard, ICON, identityCard } from "./views.js";
 import * as auth from "./auth.js";
-import { poolGames, userPicks, isLocked, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId, simpleOnly, groupScoring } from "./picks.js";
+import { poolGames, userPicks, isLocked, lateOpen, hideResult, lockedFor, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId, simpleOnly, groupScoring } from "./picks.js";
 import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
 import { buildReminders, maybeSendReminders, remindersOn } from "./remind.js";
@@ -21,10 +21,11 @@ const FLASH = { saved: "Saved ✓", invite: "New invite link made. The old one n
 function pickBanner(user) {
   if (!user) return null;
   const mine = userPicks(user.id);
-  const open = poolGames().filter((g) => !isLocked(g));
+  const open = poolGames().filter((g) => !lockedFor(g, mine[g.id], user.late_until));
   const unpicked = open.filter((g) => !mine[g.id] && g.home_id && g.away_id);
   if (!unpicked.length) return null;
-  return { count: unpicked.length, next: Math.min(...unpicked.map((g) => g.kickoff)) };
+  const upcoming = unpicked.filter((g) => !isLocked(g));
+  return { count: unpicked.length, next: upcoming.length ? Math.min(...upcoming.map((g) => g.kickoff)) : user.late_until };
 }
 const page = (res, opts, status = 200) => {
   const req = res.req;
@@ -221,8 +222,14 @@ app.get("/picks", needUser, (req, res) => {
   const days = [];
   for (const g of games) { const d = dayOf(g); if (days.at(-1)?.d !== d) days.push({ d, games: [] }); days.at(-1).games.push(g); }
   const items = days.map(({ d, games: dg }) => `<section class="day"><h3><span>${esc(d.replace(",", "").replace(/(\w+) (\w+) (\d+)/, "$1, $2. $3"))}</span>${dg.some((x) => x.is_cfp) ? `<b class="pill">Playoff</b>` : `<small>${dg.length} game${dg.length > 1 ? "s" : ""}</small>`}</h3>
-    <div class="slate">${dg.map((g) => gameCard(g, picks[g.id], n, isLocked(g), favoriteId(g), simple, !!req.user.parent_id || familyOnly)).join("")}</div></section>`).join("");
+    <div class="slate">${dg.map((g) => {
+      const late = lateOpen(g, picks[g.id], req.user.late_until);
+      return gameCard(late ? hideResult(g) : g, picks[g.id], n, late ? false : isLocked(g), favoriteId(g), simple, !!req.user.parent_id || familyOnly);
+    }).join("")}</div></section>`).join("");
+  const lateOn = req.user.late_until > Date.now();
   page(res, { title: "My Picks", user: req.user, wide: true, body: `<div class="pickspage">${backBar(req)}
+    ${lateOn ? `<section class="savelink"><h2>Late picks are open for you</h2>
+      <p>You can pick games that already happened, until <time data-ts="${req.user.late_until}"></time>. Scores are hidden on this page. To stay spoiler-free, don't open the group page or standings until you're done.</p></section>` : ""}
     ${req.query.welcome ? `<section class="savelink"><h2>You're in! Save your login link</h2>
       <p>This link signs you in on any device. There's no password, so text it to yourself now.</p>
       <div class="actions"><a class="btn" href="sms:?&body=${encodeURIComponent("My Bowl Madness login: " + auth.loginLink(req.user))}">💬 Text it to me</a>
@@ -250,8 +257,8 @@ app.get("/picks/rank", needUser, (req, res) => {
   const games = poolGames();
   const byId = Object.fromEntries(games.map((g) => [g.id, g]));
   const picks = Object.values(userPicks(req.user.id)).filter((p) => byId[p.game_id]).sort((a, b) => b.confidence - a.confidence);
-  const open = picks.filter((p) => !isLocked(byId[p.game_id]));
-  const locked = picks.filter((p) => isLocked(byId[p.game_id]));
+  const open = picks.filter((p) => !lockedFor(byId[p.game_id], p, req.user.late_until));
+  const locked = picks.filter((p) => lockedFor(byId[p.game_id], p, req.user.late_until));
   const row = (p, canMove) => {
     const g = byId[p.game_id];
     const side = p.team_id === g.home_id ? "home" : "away";
@@ -473,6 +480,7 @@ app.get("/admin", needUser, (req, res) => {
   if (!req.user.is_admin) return res.redirect("/");
   const games = db.prepare("SELECT * FROM games ORDER BY kickoff").all();
   const users = db.prepare("SELECT COUNT(*) n FROM users").get().n;
+  const people = db.prepare("SELECT id, name, parent_id, late_until FROM users ORDER BY name").all();
   page(res, { title: "Admin", user: req.user, body: `<h1>Admin</h1>
     <section class="panel"><p>Last ESPN sync: <b>${esc(kv.get("last_sync") || "never")}</b> · ${users} players · roasts ${roastsEnabled() ? "on" : "off (no API key)"}</p>
     <form method="post" action="/admin/sync"><button class="btn">Sync with ESPN now</button></form></section>
@@ -480,6 +488,13 @@ app.get("/admin", needUser, (req, res) => {
       <p>${remindersOn() ? "<b>On.</b> Goes out around 7 PM Eastern to anyone with unpicked games before tomorrow night." : "<b>Off.</b> Nothing is sent until you turn it on."}</p>
       <form method="post" action="/admin/reminders"><button class="btn ghost" name="on" value="${remindersOn() ? "0" : "1"}">${remindersOn() ? "Turn off" : "Turn on"}</button></form>
       <p><a href="/admin/reminders/preview">Preview what would go out right now</a></p></section>
+    <section class="panel" id="late"><h2>Late picks</h2>
+      <p class="muted">For someone who missed games but hasn't seen them. Opens every game they haven't picked, even ones that already finished, for 48 hours. Results are hidden on their picks page. Picks made before kickoff stay locked.</p>
+      <table class="board"><tbody>${people.map((u) => {
+        const on = u.late_until > Date.now();
+        return `<tr><td><b>${esc(u.name)}</b>${u.parent_id ? ` <small class="muted">kid player</small>` : ""}${on ? `<br><small>Open until <time data-ts="${u.late_until}"></time></small>` : ""}</td>
+        <td><form method="post" action="/admin/late/${u.id}"><button class="btn tiny ${on ? "ghost" : ""}" name="on" value="${on ? "0" : "1"}">${on ? "Close" : "Open late picks"}</button></form></td></tr>`;
+      }).join("")}</tbody></table></section>
     <h2>Games in the pool</h2><p class="muted">Drop a cancelled or postponed game. Dropping deletes everyone's pick on it.</p>
     <table class="board"><tbody>${games.map((g) => `<tr class="${g.excluded ? "busted" : ""}"><td><time data-ts="${g.kickoff}"></time></td>
       <td><b>${esc(g.name)}</b><br><small>${esc(g.away_abbr)} vs ${esc(g.home_abbr)} · ${esc(g.status_detail || g.status)}</small></td>
@@ -493,6 +508,11 @@ app.post("/admin/games/:id/:action", needUser, (req, res) => {
     if (ex) db.prepare("DELETE FROM picks WHERE game_id=?").run(req.params.id);
   })();
   res.redirect("/admin?msg=excluded");
+});
+app.post("/admin/late/:id", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.sendStatus(403);
+  db.prepare("UPDATE users SET late_until=? WHERE id=?").run(req.body.on === "1" ? Date.now() + 48 * 3600e3 : 0, Number(req.params.id));
+  res.redirect("/admin?msg=saved#late");
 });
 app.post("/admin/reminders", needUser, (req, res) => {
   if (!req.user.is_admin) return res.sendStatus(403);

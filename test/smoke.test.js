@@ -121,3 +121,27 @@ test("TBD playoff games keep confidence values saved across the range", () => {
   assert.ok(free.some((v) => v > 1), `free values ${free}`);
   db.prepare("DELETE FROM games WHERE id='88'").run();
 });
+
+test("late picks: open finished games for one person, keep real picks locked", () => {
+  const past2 = Date.now() - 3600e3;
+  storeEvents([ev("92", "2026-12-20T19:00Z", "Late Bowl")]);
+  // Game 2 has kicked off and finished. Ann picked it before kickoff; Cat never picked it.
+  db.prepare("UPDATE games SET kickoff=?, status='post', winner_id='h92', home_score=21, away_score=7 WHERE id='92'").run(past2);
+  const ann = db.prepare("SELECT * FROM users WHERE email='ann@x.com'").get();
+  db.prepare("DELETE FROM picks WHERE game_id='92'").run();
+  db.prepare("INSERT INTO picks(user_id,game_id,team_id,confidence,updated_at) VALUES (?,?,?,?,?)").run(ann.id, "92", "a92", 9999, past2 - 1000);
+  const cat = createUser("Cat", "cat@x.com");
+  assert.throws(() => P.setWinner(cat.id, "92", "h92"), /locked/);
+  const until = Date.now() + 3600e3;
+  db.prepare("UPDATE users SET late_until=? WHERE id IN (?,?)").run(until, cat.id, ann.id);
+  P.setWinner(cat.id, "92", "a92");
+  P.setWinner(cat.id, "92", "h92"); // can change a late pick during the window
+  assert.equal(P.userPicks(cat.id)["92"].team_id, "h92");
+  // Ann's pick was made before kickoff: still locked even with the window open
+  assert.throws(() => P.setWinner(ann.id, "92", "h92"), /locked/);
+  const g = db.prepare("SELECT * FROM games WHERE id='92'").get();
+  assert.equal(P.hideResult(g).winner_id, null);
+  // Window closes
+  db.prepare("UPDATE users SET late_until=0 WHERE id=?").run(cat.id);
+  assert.throws(() => P.setWinner(cat.id, "92", "a92"), /locked/);
+});
