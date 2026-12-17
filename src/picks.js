@@ -5,16 +5,27 @@ export const poolGames = () =>
 export const poolSize = () => db.prepare("SELECT COUNT(*) n FROM games WHERE excluded=0").get().n;
 export const isLocked = (g, now = Date.now()) => g.status !== "pre" || now >= g.kickoff;
 
+// Late picks: an admin can give someone who hasn't seen the games a window to pick games that already kicked off.
+// A started game is open to them if they have no pick on it, or their pick was itself made late (after kickoff).
+// Picks made before kickoff stay locked, so nobody can change a real pick after the fact.
+export const lateUntil = (userId) => db.prepare("SELECT late_until FROM users WHERE id=?").get(userId)?.late_until || 0;
+export const lateOpen = (g, pick, until, now = Date.now()) =>
+  until > now && isLocked(g, now) && (pick ? pick.updated_at > g.kickoff : !!(g.home_id && g.away_id));
+export const lockedFor = (g, pick, until, now = Date.now()) => isLocked(g, now) && !lateOpen(g, pick, until, now);
+// What a late picker sees: the game as if it hadn't started. No score, no winner, no "Final".
+export const hideResult = (g) => ({ ...g, status: "pre", status_detail: "", home_score: null, away_score: null, winner_id: null });
+
 export const userPicks = (userId) =>
   Object.fromEntries(db.prepare("SELECT * FROM picks WHERE user_id=?").all(userId).map((p) => [p.game_id, p]));
 
 class PickError extends Error {}
 export { PickError };
 
-function loadGame(gameId) {
+function loadGame(gameId, userId) {
   const g = db.prepare("SELECT * FROM games WHERE id=? AND excluded=0").get(gameId);
   if (!g) throw new PickError("Game not found");
-  if (isLocked(g)) throw new PickError("This game is locked. Kickoff already happened.");
+  const pick = db.prepare("SELECT * FROM picks WHERE user_id=? AND game_id=?").get(userId, gameId);
+  if (lockedFor(g, pick, lateUntil(userId))) throw new PickError("This game is locked. Kickoff already happened.");
   return g;
 }
 
@@ -36,7 +47,7 @@ export function reservedValues(heldValues, excludeGameId = null) {
 
 // Pick a winner. A new pick gets the lowest confidence value still free (skipping values saved for TBD playoff games).
 export const setWinner = db.transaction((userId, gameId, teamId) => {
-  const g = loadGame(gameId);
+  const g = loadGame(gameId, userId);
   if (!teamId || (teamId !== g.home_id && teamId !== g.away_id)) throw new PickError("Pick one of the two teams");
   const existing = db.prepare("SELECT * FROM picks WHERE user_id=? AND game_id=?").get(userId, gameId);
   if (existing) {
@@ -55,7 +66,7 @@ export const setWinner = db.transaction((userId, gameId, teamId) => {
 
 // Set confidence. If another unlocked pick holds that value, the two swap.
 export const setConfidence = db.transaction((userId, gameId, value) => {
-  loadGame(gameId);
+  loadGame(gameId, userId);
   const n = poolSize();
   value = Number(value);
   if (!Number.isInteger(value) || value < 1 || value > n) throw new PickError(`Confidence must be 1 to ${n}`);
@@ -63,7 +74,7 @@ export const setConfidence = db.transaction((userId, gameId, value) => {
   if (!mine) throw new PickError("Pick a winner first");
   if (mine.confidence === value) return;
   const holder = db.prepare("SELECT p.*, g.status, g.kickoff FROM picks p JOIN games g ON g.id=p.game_id WHERE p.user_id=? AND p.confidence=?").get(userId, value);
-  if (holder && isLocked(holder)) throw new PickError(`${value} is already used on a game that has kicked off`);
+  if (holder && lockedFor(holder, holder, lateUntil(userId))) throw new PickError(`${value} is already used on a game that has kicked off`);
   const now = Date.now();
   if (holder) {
     db.prepare("UPDATE picks SET confidence=-1 WHERE user_id=? AND game_id=?").run(userId, holder.game_id);
@@ -156,8 +167,9 @@ export const favoriteId = (g) => parseSpread(g)?.favId ?? null;
 function assignValues(userId, orderedGameIds) {
   const n = poolSize();
   const picks = db.prepare("SELECT p.*, g.status, g.kickoff FROM picks p JOIN games g ON g.id=p.game_id WHERE p.user_id=?").all(userId);
-  const held = new Set(picks.filter((p) => isLocked(p)).map((p) => p.confidence));
-  const open = new Set(picks.filter((p) => !isLocked(p)).map((p) => p.game_id));
+  const until = lateUntil(userId);
+  const held = new Set(picks.filter((p) => lockedFor(p, p, until)).map((p) => p.confidence));
+  const open = new Set(picks.filter((p) => !lockedFor(p, p, until)).map((p) => p.game_id));
   const ids = orderedGameIds.filter((id) => open.has(id));
   for (const p of picks) if (open.has(p.game_id) && !ids.includes(p.game_id)) ids.push(p.game_id); // keep any not listed at the bottom
   const saved = reservedValues(held);

@@ -102,6 +102,7 @@ for (const sql of [
   "ALTER TABLE users ADD COLUMN remind_off INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE groups_ ADD COLUMN family INTEGER NOT NULL DEFAULT 0", // family voice for roasts, no betting talk
   "ALTER TABLE groups_ ADD COLUMN scoring TEXT NOT NULL DEFAULT 'confidence'", // confidence or simple
+  "ALTER TABLE users ADD COLUMN late_until INTEGER NOT NULL DEFAULT 0", // admin lets someone pick games that already kicked off
 ]) { try { db.exec(sql); } catch { /* already there */ } }
 
 export const kv = {
