@@ -488,11 +488,12 @@ app.get("/admin", needUser, (req, res) => {
       <p>${remindersOn() ? "<b>On.</b> Goes out around 7 PM Eastern to anyone with unpicked games before tomorrow night." : "<b>Off.</b> Nothing is sent until you turn it on."}</p>
       <form method="post" action="/admin/reminders"><button class="btn ghost" name="on" value="${remindersOn() ? "0" : "1"}">${remindersOn() ? "Turn off" : "Turn on"}</button></form>
       <p><a href="/admin/reminders/preview">Preview what would go out right now</a></p></section>
-    <section class="panel" id="late"><h2>Late picks</h2>
-      <p class="muted">For someone who missed games but hasn't seen them. Opens every game they haven't picked, even ones that already finished, for 48 hours. Results are hidden on their picks page. Picks made before kickoff stay locked.</p>
+    <section class="panel" id="late"><h2>Players</h2>
+      <p class="muted">Rename anyone here. <b>Late picks</b> is for someone who missed games but hasn't seen them. Opens every game they haven't picked, even ones that already finished, for 48 hours. Results are hidden on their picks page. Picks made before kickoff stay locked.</p>
       <table class="board"><tbody>${people.map((u) => {
         const on = u.late_until > Date.now();
         return `<tr><td><b>${esc(u.name)}</b>${u.parent_id ? ` <small class="muted">kid player</small>` : ""}${on ? `<br><small>Open until <time data-ts="${u.late_until}"></time></small>` : ""}</td>
+        <td><form method="post" action="/admin/name/${u.id}" class="inline"><input name="name" value="${esc(u.name)}" maxlength="40" aria-label="Name"><button class="btn tiny ghost">Rename</button></form></td>
         <td><form method="post" action="/admin/late/${u.id}"><button class="btn tiny ${on ? "ghost" : ""}" name="on" value="${on ? "0" : "1"}">${on ? "Close" : "Open late picks"}</button></form></td></tr>`;
       }).join("")}</tbody></table></section>
     <h2>Games in the pool</h2><p class="muted">Drop a cancelled or postponed game. Dropping deletes everyone's pick on it.</p>
@@ -508,6 +509,12 @@ app.post("/admin/games/:id/:action", needUser, (req, res) => {
     if (ex) db.prepare("DELETE FROM picks WHERE game_id=?").run(req.params.id);
   })();
   res.redirect("/admin?msg=excluded");
+});
+app.post("/admin/name/:id", needUser, (req, res) => {
+  if (!req.user.is_admin) return res.sendStatus(403);
+  const n = String(req.body.name || "").trim().slice(0, 40);
+  if (n) db.prepare("UPDATE users SET name=? WHERE id=?").run(n, Number(req.params.id));
+  res.redirect("/admin?msg=saved#late");
 });
 app.post("/admin/late/:id", needUser, (req, res) => {
   if (!req.user.is_admin) return res.sendStatus(403);
