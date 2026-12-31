@@ -27,3 +27,7 @@ Then sign in with that link, create groups on the home page, and share each grou
 npm install && npm test
 DISABLE_SYNC=true npm run dev
 ```
+
+## Phone widget feed
+
+`node --env-file=.env scripts/feed-address.js you@example.com` prints a private address that returns that person's own standings as JSON. Add `--new` to replace the address if it leaks.

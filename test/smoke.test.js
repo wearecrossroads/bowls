@@ -93,7 +93,7 @@ test("slate stats: badge and meters agree", async () => {
 
 test("Vegas line updates before kickoff, freezes after", async () => {
   const { storeEvents } = await import("../src/espn.js");
-  const e = ev("77", "2026-12-20T19:00Z", "Freeze Bowl");
+  const e = ev("77", future, "Freeze Bowl");
   storeEvents([e]);
   e.competitions[0].odds = [{ details: "H77 -6.5" }];
   storeEvents([e]);
@@ -107,7 +107,7 @@ test("Vegas line updates before kickoff, freezes after", async () => {
 
 test("TBD playoff games keep confidence values saved across the range", () => {
   const u = createUser("Res", "res@x.com");
-  const tbd = ev("88", "2026-12-31T19:00Z", "CFP Semifinal");
+  const tbd = ev("88", future, "CFP Semifinal");
   tbd.competitions[0].competitors[1].team.id = "-2";
   storeEvents([tbd]);
   const tbdRow = db.prepare("SELECT away_id FROM games WHERE id='88'").get();
