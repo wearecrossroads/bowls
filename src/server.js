@@ -4,6 +4,7 @@ import { db, kv } from "./db.js";
 import { layout, esc, gameCard, ICON, identityCard } from "./views.js";
 import * as auth from "./auth.js";
 import { poolGames, userPicks, isLocked, lateOpen, hideResult, lockedFor, setWinner, setConfidence, setTiebreaker, leaderboard, gamePicks, PickError, autoRank, reorder, favoriteId, simpleOnly, groupScoring } from "./picks.js";
+import { feedFor, rankSnapshot } from "./feed.js";
 import { startBackups } from "./backup.js";
 import { syncFromEspn } from "./espn.js";
 import { buildReminders, maybeSendReminders, remindersOn } from "./remind.js";
@@ -12,6 +13,13 @@ import { roastGroup, latestRoasts, roastsEnabled, schedulePickRoast, catchUpPick
 const app = express();
 app.set("trust proxy", 1);
 app.use(express.static("public", { maxAge: "1h" }));
+// Phone widget feed. Sits ahead of the cookie and session code, so it never signs anyone in.
+app.get("/feed/:id", (req, res) => {
+  const feed = feedFor(req.params.id);
+  res.set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
+  if (!feed) return res.status(404).json({ error: "Not found" });
+  res.json(feed);
+});
 app.use(express.urlencoded({ extended: false, limit: "20kb" }));
 app.use(express.json({ limit: "20kb" }));
 app.use(cookieParser());
@@ -308,12 +316,9 @@ function loadGroup(req, res) {
 }
 
 function movement(groupId, board) {
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-  const key = `ranks:${groupId}`;
-  const snap = JSON.parse(kv.get(key) || "null") || { date: today, ranks: {}, prev: {} };
-  if (snap.date !== today) { snap.prev = snap.ranks; snap.date = today; }
+  const snap = rankSnapshot(groupId);
   snap.ranks = Object.fromEntries(board.map((r) => [r.id, r.rank]));
-  kv.set(key, JSON.stringify(snap));
+  kv.set(`ranks:${groupId}`, JSON.stringify(snap));
   return (uid) => (snap.prev[uid] ? snap.prev[uid] - snap.ranks[uid] : 0);
 }
 
